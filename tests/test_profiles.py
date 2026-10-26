@@ -32,6 +32,15 @@ def test_keywords_profile_classification():
 
 
 
+def test_keywords_require_all_is_an_alternative():
+    p = KeywordsProfile({"require_any": ["ai max"], "require_all": [["mini pc", "nuc"], ["128 go"]]})
+    assert p.classify("Mini PC AI Max+ 395 64 Go").accepted
+    assert p.classify("NUC Intel 128 Go RAM").accepted
+    assert p.classify("Mini PC i7 32 Go").reasons == ["no_match"]
+    assert p.classify("Serveur 128 Go RAM").reasons == ["no_match"]
+    assert KeywordsProfile({"require_all": [["nuc"], ["128 go"]]}).classify("NUC 64 Go").reasons == ["no_match"]
+
+
 UNIFIED = {
     "require_any": ["ai max", "strix halo"],
     "reject": ["64 go", "64go"],

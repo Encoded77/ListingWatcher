@@ -93,6 +93,7 @@ profile:
   type: keywords
   keywords:
     require_any: ["rtx 3080", "3080"]           # at least one in title+description, else reject `no_match`
+    require_all: [["mini pc", "nuc"], ["128 go"]]   # optional alternative: one word of every group (form AND size)
     reject: ["pour pieces", "hs", "ne fonctionne pas", "defectueux"]   # title + description
     reject_title: ["pc complet", "boitier", "tour"]                    # title only
     families:                                    # first match wins → family (UI grouping, market median)
@@ -144,6 +145,10 @@ condition_code) -> ModelInfo` (verdict `accept`/`reject`, `family`, `model`, `re
   `telephones_objets_connectes`, `velos`, `sport_plein_air`… Several slugs per category are normal
   (spelling variants, brand names): the fetcher de-duplicates ads seen through several slugs. Each page
   costs one polite request (6-11 s), so keep the list to what brings distinct results.
+  The `/ck/` pages are sorted by relevance, not by date, and ignore `?sort=`: with the shared
+  `max_pages: 3`, a slug with more results (35 per page) misses part of them, new ones included. Set
+  `max_pages` in the watch's own `leboncoin` section for a busy slug (the fetcher stops at the last page
+  anyway). Generic slugs ("ryzen-ai-max") return mostly noise; product-name slugs are precise.
 - **eBay**: `category_ids` from the category page URL / Browse API; queries are plain keyword searches
   across `sources.ebay.marketplaces` (FR + DE by default). Without `EBAY_CLIENT_ID` the source is off.
 - **Vinted**: plain search text, like the site's search box. Results are fuzzy and newest first (96 per

@@ -8,6 +8,7 @@ profile:
     unit_label: ""                      # or "€/Go" with unit_divisor
     unit_divisor: null
     require_any: ["rtx 3080", "3080"]   # at least one (title + description), otherwise reject `no_match`
+    require_all: [["mini pc", "nuc"], ["128 go", "128gb"]]   # alternative to require_any: one word of every group
     reject: ["pour pieces", "hs", "bloc alim"]          # title + description
     reject_title: ["boitier", "pc complet"]             # title only
     families:                            # first match → family
@@ -38,7 +39,8 @@ class KeywordsProfile(Profile):
         self.unit_label = str(c.get("unit_label") or "")
         self.unit_divisor = float(c["unit_divisor"]) if c.get("unit_divisor") else None
         self.require_any = _kw_regex(list(c.get("require_any") or []))
-        self.has_require = bool(c.get("require_any"))
+        self.require_all = [_kw_regex(list(g or [])) for g in (c.get("require_all") or []) if g]
+        self.has_require = bool(c.get("require_any") or self.require_all)
         self.reject = _kw_regex(list(c.get("reject") or []))
         self.reject_title = _kw_regex(list(c.get("reject_title") or []))
         self.families = [(str(f["name"]), _kw_regex(list(f.get("any") or []))) for f in (c.get("families") or [])]
@@ -57,7 +59,8 @@ class KeywordsProfile(Profile):
         m = self.reject_title.search(t) or self.reject.search(full)
         if m:
             info.verdict = "reject"; info.reasons.append(f"reject:{m.group(0)}"); return info
-        if self.has_require and not self.require_any.search(full):
+        if self.has_require and not self.require_any.search(full) and not (
+                self.require_all and all(g.search(full) for g in self.require_all)):
             info.verdict = "reject"; info.reasons.append("no_match"); return info
         for name, rx in self.families:
             if rx.search(full):

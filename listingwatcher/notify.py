@@ -86,7 +86,8 @@ class Notifier:
         if suspicious:
             prefix = "⚠️ " + prefix
             tags.append("warning")
-            priority = "low"
+            if priority != "min":                # lower, never raise a silent tier
+                priority = "low"
         if self.label:
             prefix += f"[{self.label}] "
         qty = f" ×{info.quantity}" if info.quantity > 1 else ""

@@ -95,7 +95,7 @@ class Filter:
             notes.append("pas de livraison")
             return Decision(False, "ignore", "none", unit, per_unit, [], notes)
 
-        if (_LOW_FLAGS | self.profile.low_flags) & set(info.flags):
+        if (_LOW_FLAGS | self.profile.low_flags) & set(info.flags) and priority != "min":
             priority = "low"
         if "model_unknown" in info.flags or "ref_missing" in info.flags:
             notes.append("demander la référence exacte" + (" et une capture SMART" if self.profile.name == "hdd" else ""))

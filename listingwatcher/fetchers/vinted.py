@@ -202,6 +202,11 @@ class VintedFetcher(BaseFetcher):
                 url = self.search_url(q, page)
                 try:
                     cards = parse_catalog_page(self.transport.get_text(url))
+                    if not cards and page == 1:
+                        # the process keeps its session for days: a stale anti-bot cookie gets pages without
+                        # cards (seen 12 October 2026, while a fresh session read 96). One retry without cookies.
+                        log.warning("vinted '%s': no readable listing, retrying with a fresh session", q)
+                        cards = parse_catalog_page(self.transport.refetch(url))
                 except BlockedError:
                     raise
                 except FetchError as e:

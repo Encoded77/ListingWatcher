@@ -33,6 +33,7 @@ class PoliteClient:
         self.timeout, self.max_retries, self.backoff_base = timeout, max_retries, backoff_base
         self.ua_token = ua_token
         self.headers = {"Accept-Language": accept_language}
+        self.impersonate = impersonate
         self.session = cffi_requests.Session(impersonate=impersonate)
         self._last: dict[str, float] = {}
         self._locks: dict[str, threading.Lock] = {}
@@ -56,6 +57,10 @@ class PoliteClient:
     def _raw_get(self, url: str, headers: dict[str, str] | None = None):
         self.request_count += 1
         return self.session.get(url, headers={**self.headers, **(headers or {})}, timeout=self.timeout)
+
+    def reset_session(self) -> None:
+        """Drops the cookies: a long-lived session can end up holding a stale anti-bot cookie."""
+        self.session = cffi_requests.Session(impersonate=self.impersonate)
 
     def allowed(self, url: str) -> bool:
         if not self.respect_robots:
@@ -120,6 +125,12 @@ class CachedTransport:
             text = self.client.get(url).text
             self.pages[url] = text
         return text
+
+    def refetch(self, url: str) -> str:
+        """Reads `url` again with a fresh session (no cookie, no cached copy)."""
+        self.pages.pop(url, None)
+        self.client.reset_session()
+        return self.get_text(url)
 
     def reset(self) -> None:
         self.pages.clear()

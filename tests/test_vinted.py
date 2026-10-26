@@ -19,6 +19,10 @@ class FakeTransport:
     def __init__(self, pages: dict[str, str], default: str = ""):
         self.pages, self.default, self.urls = pages, default, []
 
+    def refetch(self, url: str) -> str:
+        self.refetched = getattr(self, "refetched", 0) + 1
+        return self.get_text(url)
+
     def get_text(self, url: str) -> str:
         self.urls.append(url)
         if url in self.pages:
@@ -98,6 +102,17 @@ def test_fetch_empty_first_page_is_incomplete():
     f = VintedFetcher({"queries": ["x"]}, {}, transport=FakeTransport({}, default="<html>défi</html>"))
     res = f.fetch()
     assert not res.complete and res.listings == [] and res.errors
+    assert f.transport.refetched == 1
+
+
+def test_fetch_empty_first_page_recovers_with_fresh_session():
+    class StaleSession(FakeTransport):
+        def refetch(self, url):
+            self.default = page("vinted_catalog.html")
+            return self.get_text(url)
+    t = StaleSession({}, default="<html>défi</html>")
+    res = VintedFetcher({"queries": ["x"]}, {}, transport=t).fetch()
+    assert res.complete and len(res.listings) == 3
 
 
 def test_fetch_propagates_block():

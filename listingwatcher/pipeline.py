@@ -20,6 +20,7 @@ from .models import Decision, FetchResult, Listing, ModelInfo
 from .profiles import load_profile
 from .profiles.base import Profile
 from .notify import Notifier
+from .progress import PROGRESS
 from .store import Store, WatchStore, utcnow
 
 log = logging.getLogger("listingwatcher.pipeline")
@@ -148,8 +149,10 @@ def process_result(ctx: Context, result: FetchResult, fetcher: BaseFetcher | Non
               "enriched": 0, "gone": 0}
     seen: set[str] = set()
     pending: list[Alert] = []
+    PROGRESS.set_phase("filter", len(result.listings))
     try:
-        for listing in result.listings:
+        for i, listing in enumerate(result.listings, 1):
+            PROGRESS.tick(i)
             seen.add(listing.listing_id)
             info, decision = evaluate(ctx, listing)
             prev = ctx.store.get(listing.source, listing.listing_id)
@@ -158,6 +161,7 @@ def process_result(ctx: Context, result: FetchResult, fetcher: BaseFetcher | Non
             # second pass: detail page only for a new, kept listing
             if (is_new and decision.keep and fetcher is not None and fetcher.supports_enrich
                     and counts["enriched"] < detail_budget):
+                PROGRESS.detail = f"fiche détaillée {counts['enriched'] + 1}/{detail_budget} : {listing.title[:80]}"
                 try:
                     if fetcher.enrich(listing):
                         counts["enriched"] += 1
@@ -224,9 +228,11 @@ def run_scan(ctx: Context) -> dict[str, dict[str, int]]:
     system = ctx.system_notifier or ctx.notifier
     for fetcher in ctx.fetchers:
         name = fetcher.name
+        PROGRESS.step(ctx.watch, name)
         until = ctx.store.source_blocked_until(name)
         if until:
             log.warning("source %s paused until %s", name, until.isoformat())
+            PROGRESS.end_step(ctx.watch, name, "paused", error=f"en pause jusqu'à {until.isoformat(timespec='minutes')}")
             continue
         scfg = ctx.source_cfg(name)
         try:
@@ -239,9 +245,11 @@ def run_scan(ctx: Context) -> dict[str, dict[str, int]]:
                 system.degraded(name, str(e), hours)
                 ctx.store.set_meta(f"degraded_notified:{name}", today)
             log.error("source %s blocked (%s), pausing %.0f h", name, e, hours)
+            PROGRESS.end_step(ctx.watch, name, "blocked", error=f"bloquée ({e}), pause {hours:.0f} h")
             continue
         except Exception as e:  # noqa: BLE001
             log.exception("watch %s, source %s: scan failed (%s)", ctx.watch, name, e)
+            PROGRESS.end_step(ctx.watch, name, "error", error=f"{type(e).__name__}: {e}")
             continue
         if result.complete:
             ctx.store.source_ok(name)
@@ -251,20 +259,36 @@ def run_scan(ctx: Context) -> dict[str, dict[str, int]]:
             hours = float(scfg.get("cooldown_hours_when_blocked", 12))
             ctx.store.block_source(name, hours, str(e))
             log.error("source %s blocked during enrichment (%s), pausing %.0f h", name, e, hours)
+            PROGRESS.end_step(ctx.watch, name, "blocked", error=f"bloquée pendant les fiches ({e}), pause {hours:.0f} h")
+            continue
+        except Exception as e:  # noqa: BLE001
+            log.exception("watch %s, source %s: processing failed (%s)", ctx.watch, name, e)
+            PROGRESS.end_step(ctx.watch, name, "error", error=f"{type(e).__name__}: {e}")
             continue
         summary[name] = counts
+        PROGRESS.end_step(ctx.watch, name, "ok" if result.complete else "partial", counts,
+                          "" if result.complete else "résultat incomplet")
         log.info("scan %s/%s: %s", ctx.watch, name, counts)
     ctx.store.set_meta("last_scan", utcnow().isoformat())
     ctx.store.set_meta(f"last_scan:{ctx.watch}", utcnow().isoformat())
     return summary
 
 
-def run_all(app: App) -> dict[str, dict[str, dict[str, int]]]:
-    """Every watch, one after the other. Returns {watch: {source: counts}}."""
-    reset_transports(app.transports)
-    out: dict[str, dict[str, dict[str, int]]] = {}
-    for ctx in app.contexts:
-        out[ctx.watch] = run_scan(ctx)
+def run_all(app: App, trigger: str = "") -> dict[str, dict[str, dict[str, int]]]:
+    """Every watch, one after the other. Returns {watch: {source: counts}}.
+    `trigger` (startup, scheduled, manual) only labels the live progress."""
+    PROGRESS.start(trigger or PROGRESS.next_trigger or "scan",
+                   [(c.watch, c.title, f.name) for c in app.contexts for f in c.fetchers])
+    PROGRESS.next_trigger = ""
+    try:
+        reset_transports(app.transports)
+        out: dict[str, dict[str, dict[str, int]]] = {}
+        for ctx in app.contexts:
+            out[ctx.watch] = run_scan(ctx)
+    except BaseException as e:
+        PROGRESS.finish(failed=f"{type(e).__name__}: {e}")
+        raise
+    PROGRESS.finish()
     return out
 
 

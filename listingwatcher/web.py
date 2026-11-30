@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
 from .config import LEGACY_WATCH
+from .progress import PROGRESS
 from .settings import ConflictError, SettingsError, SettingsManager
 from .store import Store
 
@@ -250,6 +251,8 @@ def make_handler(app: WebApp):
                     return self._json(200, app.settings_snapshot())
                 if len(parts) == 4 and parts[:3] == ["api", "settings", "history"] and app.settings is not None:
                     return self._text(app.settings.history_text(parts[3]))
+                if parts == ["api", "scan", "progress"]:
+                    return self._json(200, PROGRESS.snapshot(int(q.get("since") or 0)))
                 if parts == ["api", "stats"]:
                     return self._json(200, app.stats(app.watch(q)))
                 if parts == ["api", "listings"]:
@@ -395,18 +398,32 @@ button.danger{color:var(--bad);border-color:rgba(248,113,113,.5)}button.danger:h
 label.inline{display:inline-flex;gap:7px;align-items:center;margin-bottom:8px}legend label{display:inline-flex;gap:7px;align-items:center;cursor:pointer}
 .auc{display:block;font-size:11.5px;font-weight:450;color:var(--muted);letter-spacing:0;margin-top:1px}.auc b{color:var(--fg);font-weight:650}
 .soon{color:var(--bad);font-weight:700}.maxbid{width:100px;margin-top:6px;font-size:12px;padding:4px 8px}
+#prog{margin:14px 22px 0;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:10px 14px}#prog[hidden]{display:none}
+#prog .row{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}#prog .bar{flex:1 1 200px;height:8px;border-radius:99px;background:var(--card2);border:1px solid var(--line);overflow:hidden;min-width:140px}
+#prog .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .4s}#prog.done .bar i{background:var(--ok)}#prog.failed .bar i,#prog.haserr .bar i{background:var(--warn)}
+#prog .cur{margin-top:6px;font-weight:600}#prog .det{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#prog .ibar{display:inline-block;vertical-align:middle;width:90px;height:5px;border-radius:99px;background:var(--card2);margin-left:6px;overflow:hidden}#prog .ibar i{display:block;height:100%;background:var(--acc)}
+#prog .errs{margin:8px 0 0;padding:8px 10px;border-radius:var(--r-sm);background:rgba(248,113,113,.10);color:var(--bad);font-size:12.5px;list-style:none}#prog .errs li{margin:2px 0}
+#prog details{margin-top:8px}#prog table{font-size:12.5px;box-shadow:none;margin-top:6px}#prog td,#prog th{padding:4px 8px;cursor:default}
+#prog .log{margin-top:6px;max-height:260px;overflow:auto;font:12px/1.45 ui-monospace,"Cascadia Code",Consolas,monospace;background:var(--bg2);border:1px solid var(--line);border-radius:var(--r-sm);padding:6px 8px;white-space:pre-wrap}
+#prog .log .WARNING{color:var(--warn)}#prog .log .ERROR,#prog .log .CRITICAL{color:var(--bad)}#prog .x{margin-left:auto;padding:2px 9px;font-size:12px}
+.pill.ok{color:var(--ok);border-color:rgba(52,211,153,.3)}.pill.running{color:var(--acc);border-color:var(--acc)}.pill.blocked,.pill.error,.pill.failed{color:var(--bad);border-color:rgba(248,113,113,.4)}.pill.paused,.pill.partial,.pill.skipped{color:var(--warn)}
 @media (max-width:900px){
  header{padding:10px 14px;position:static}nav.tabs,.filters{padding-left:14px;padding-right:14px}main{padding:0 14px 40px}#scan{margin-left:0}
  table,thead,tbody,tr,td{display:block;width:100%}thead{display:none}table{background:transparent;border:none;box-shadow:none}
  tbody tr{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-bottom:10px;padding:6px 4px;box-shadow:var(--shadow)}
  td{border:none;padding:5px 12px}td.price{font-size:18px}.starred td:first-child{box-shadow:none}.starred{border-color:var(--star)!important}
- #settings{grid-template-columns:1fr;padding:12px 14px 0}#st-list{position:static;flex-direction:row;flex-wrap:wrap}}
+ #prog{margin:10px 14px 0}#settings{grid-template-columns:1fr;padding:12px 14px 0}#st-list{position:static;flex-direction:row;flex-wrap:wrap}}
 </style></head><body>
 <header><h1>__TITLE__</h1>
 <span class="stat">Actives retenues <b id="s-kept">–</b></span><span class="stat">Nouvelles aujourd'hui <b id="s-new">–</b></span>
 <span class="stat">Favoris <b id="s-star">–</b></span><span class="stat">Total <b id="s-total">–</b></span>
 <span class="stat">Dernier scan <b id="s-last">–</b></span><span class="stat" id="s-notify"></span>
 <button id="scan" class="primary" title="Lance un scan de toutes les veilles maintenant">Scanner maintenant</button><span id="msg"></span></header>
+<section id="prog" hidden><div class="row"><span class="pill" id="p-state"></span><b id="p-steps"></b><div class="bar"><i id="p-bar"></i></div><span class="sub" id="p-time"></span><button class="x" id="p-close" title="Masquer jusqu'au prochain scan">✕</button></div>
+<div class="cur" id="p-cur"></div><div class="det" id="p-det"></div><div class="sub" id="p-tot"></div><ul class="errs" id="p-errs" hidden></ul>
+<details id="p-stepsd"><summary>Étapes</summary><table><thead><tr><th>Veille</th><th>Source</th><th>État</th><th>Récupérées</th><th>Nouvelles</th><th>Retenues</th><th>Notifiées</th><th>Fiches</th><th>Durée</th><th title="Lignes d'avertissement ou d'erreur du journal pendant l'étape">Alertes</th><th>Erreur</th></tr></thead><tbody id="p-rows"></tbody></table></details>
+<details id="p-logd"><summary>Journal</summary><div class="log" id="p-log"></div></details></section>
 <nav class="tabs" id="tabs"></nav>
 <div class="filters">
 <select id="f-status"><option value="active">Actives</option><option value="pending">Achat en cours</option><option value="sold">Vendues / adjugées</option><option value="gone">Disparues</option><option value="">Tous statuts</option></select>
@@ -455,7 +472,7 @@ document.addEventListener('click',async e=>{if(e.target.closest('#tabs button[da
 document.addEventListener('change',async e=>{if(e.target.classList.contains('maxbid')){const tr=e.target.closest('tr');const row=rows.find(r=>r.listing_id===tr.dataset.id&&r.source===tr.dataset.src);const r=await fetch(reviewUrl(tr),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review:row?.review||'',note:tr.querySelector('.note').value,max_bid:e.target.value||null})});if(!r.ok)alert((await r.json()).error||'erreur');load();return}if(!e.target.classList.contains('note'))return;const tr=e.target.closest('tr');const row=rows.find(r=>r.listing_id===tr.dataset.id&&r.source===tr.dataset.src);await fetch(reviewUrl(tr),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review:row?.review||'',note:e.target.value})})});
 document.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{if(sortK===th.dataset.k)sortD=-sortD;else{sortK=th.dataset.k;sortD=1}render()});
 ['#f-status','#f-keep','#f-source','#f-review','#f-susp','#f-limit'].forEach(s=>$(s).onchange=load);$('#f-q').oninput=()=>{clearTimeout(window._t);window._t=setTimeout(load,300)};$('#refresh').onclick=async()=>{await watches();load()};
-$('#scan').onclick=async()=>{$('#scan').disabled=true;const r=await fetch('api/scan',{method:'POST'});$('#msg').textContent=r.status===202?'scan lancé…':r.status===409?'un scan est déjà en cours':'scan indisponible';setTimeout(stats,3000);setTimeout(async()=>{await watches();load()},60000)};
+$('#scan').onclick=async()=>{$('#scan').disabled=true;const r=await fetch('api/scan',{method:'POST'});$('#msg').textContent=r.status===202?'scan lancé…':r.status===409?'un scan est déjà en cours':'scan indisponible';PHIDE=null;setTimeout(poll,500);setTimeout(stats,3000);setTimeout(async()=>{await watches();load()},60000)};
 window.addEventListener('hashchange',async()=>{const h=decodeURIComponent(location.hash.slice(1));if(h==='_reglages'){if(!SETMODE)openSettings();return}if(h&&(h!==W||SETMODE)&&WATCHES.some(w=>w.name===h)){if(!leaveOk()){history.replaceState(null,'','#_reglages');return}closeSettings();W=h;await watches();load()}});
 window.addEventListener('beforeunload',e=>{if(SETMODE&&DIRTY){e.preventDefault();e.returnValue=''}});
 // ------------------------------------------------------------------ settings
@@ -647,4 +664,27 @@ S.addEventListener('change',e=>{const t=e.target;if(t.closest('.test'))return;if
 S.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'&&e.target.closest('.test')){e.preventDefault();runTest()}});
 S.addEventListener('submit',e=>{e.preventDefault();if(e.target.id==='st-global')saveGlobal();else saveWatch()});
 if(location.hash==='#_reglages')watches().then(openSettings);else load();
+// ------------------------------------------------------------------ live scan progress
+const PST={running:'scan en cours',done:'scan terminé',failed:'scan interrompu',idle:''},SST={pending:'en attente',running:'en cours',ok:'ok',partial:'incomplet',blocked:'bloquée',paused:'en pause',error:'erreur',skipped:'non faite'};
+const PPH={fetch:'récupération',filter:'filtrage'},TRG={startup:'au démarrage',scheduled:'planifié',manual:'manuel'};
+const SRCN={lbc:'leboncoin',ebay:'eBay',vinted:'Vinted',hfr:'HFR',ie:'Interenchères'};
+const dur=s=>s==null?'':s<60?Math.round(s)+' s':Math.floor(s/60)+' min '+String(Math.round(s%60)).padStart(2,'0');
+let PLOG=[],PSEQ=0,PSTART=null,PSTATE=null,PHIDE=null,PTIMER=null;
+async function poll(){clearTimeout(PTIMER);let p;try{p=await (await fetch('api/scan/progress?since='+PSEQ)).json()}catch(e){PTIMER=setTimeout(poll,10000);return}
+ if(p.started_at!==PSTART){const fresh=PSEQ===0;PLOG=[];PSEQ=0;PSTART=p.started_at;if(!fresh){PTIMER=setTimeout(poll,0);return}}
+ PLOG=PLOG.concat(p.log).slice(-300);PSEQ=p.log_seq;const was=PSTATE;PSTATE=p.state;renderProg(p);
+ if(was==='running'&&p.state!=='running'){await watches();load()}
+ PTIMER=setTimeout(poll,p.state==='running'?2000:20000)}
+function renderProg(p){const P=$('#prog');if(p.state==='idle'||PHIDE===p.started_at){P.hidden=true;return}P.hidden=false;P.className=p.state+(p.errors.length?' haserr':'');
+ $('#p-state').className='pill '+p.state;$('#p-state').textContent=PST[p.state]||p.state;
+ $('#p-steps').textContent=`Étape ${Math.min(p.steps_done+(p.current?1:0),p.steps_total)} / ${p.steps_total}`;$('#p-bar').style.width=(p.steps_total?100*p.steps_done/p.steps_total:0)+'%';
+ $('#p-time').textContent=(TRG[p.trigger]||p.trigger)+' · '+(p.state==='running'?'depuis '+dur(p.elapsed_s):'fini '+fmtDate(p.finished_at)+' · '+dur((new Date(p.finished_at)-new Date(p.started_at))/1000));
+ const c=p.current;$('#p-cur').innerHTML=c?`${esc(c.title)} · <span class="pill ${esc(c.source)}">${esc(SRCN[c.source]||c.source)}</span> ${esc(PPH[c.phase]||c.phase)}${c.items?` ${c.item} / ${c.items}<span class="ibar"><i style="width:${100*c.item/c.items}%"></i></span>`:''} <span class="sub">${dur(c.seconds)}</span>`:'';
+ $('#p-det').textContent=c?c.detail:'';$('#p-det').title=c?c.detail:'';
+ const t=p.totals;$('#p-tot').textContent=Object.keys(t).length?`${t.fetched||0} récupérées · ${t.new||0} nouvelles · ${t.kept||0} retenues · ${t.rejected||0} rejetées · ${t.notified||0} notifiées · ${t.enriched||0} fiches lues`+(t.gone?` · ${t.gone} disparues`:''):'';
+ const E=$('#p-errs');E.hidden=!p.errors.length;E.innerHTML=p.errors.slice(-15).map(e=>`<li><b>${esc(e.where)}</b> ${esc(fmtDate(e.at))} — ${esc(e.message)}</li>`).join('')+(p.errors.length>15?`<li>… ${p.errors.length-15} de plus dans le journal</li>`:'');
+ $('#p-rows').innerHTML=p.steps.map(s=>{const k=s.counts||{};return `<tr><td>${esc(s.title)}</td><td>${esc(SRCN[s.source]||s.source)}</td><td><span class="pill ${esc(s.status)}">${esc(SST[s.status]||s.status)}</span></td><td>${k.fetched??''}</td><td>${k.new??''}</td><td>${k.kept??''}</td><td>${k.notified??''}</td><td>${k.enriched??''}</td><td>${dur(s.seconds)}</td><td>${s.warnings||''}</td><td class="err">${esc(s.error)}</td></tr>`}).join('');
+ const L=$('#p-log'),stick=L.scrollTop+L.clientHeight>=L.scrollHeight-8;L.innerHTML=PLOG.map(l=>`<div class="${esc(l.level)}">${esc(new Date(l.at).toLocaleTimeString('fr-FR'))} ${esc(l.message)}</div>`).join('');if(stick)L.scrollTop=L.scrollHeight}
+$('#p-close').onclick=()=>{PHIDE=PSTART;$('#prog').hidden=true};
+poll();
 </script></body></html>"""

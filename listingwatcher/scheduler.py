@@ -17,6 +17,7 @@ from typing import Any, Callable, Optional
 from .config import env
 from .auctions import auction_cfg, run_auction_tick
 from .pipeline import App, run_all, run_digests
+from .progress import PROGRESS
 from .settings import SettingsManager
 from .store import Store
 from .web import WebApp, WebServer
@@ -80,8 +81,9 @@ class ScanRunner:
             self._apply_pending()
             self.lock.release()
 
-    def run_blocking(self) -> None:
+    def run_blocking(self, trigger: str = "scheduled") -> None:
         with self.lock:
+            PROGRESS.next_trigger = trigger
             try:
                 run_all(self.app)
             finally:
@@ -90,6 +92,8 @@ class ScanRunner:
     def trigger(self) -> bool:
         if not self.lock.acquire(blocking=False):
             return False
+
+        PROGRESS.next_trigger = "manual"
 
         def job():
             try:
@@ -206,7 +210,7 @@ class Service:
                                            for c in self.app.contexts))
         if bool((self.app.cfg.get("schedule") or {}).get("run_on_start", True)):
             log.info("initial scan")
-            self.runner.run_blocking()
+            self.runner.run_blocking("startup")
         while not self.stop:
             tz = self.app.tz
             scan_times, jitter, digest_time = self._schedule()

@@ -41,7 +41,7 @@ GLOBAL_FIELDS: dict[str, dict[str, str]] = {
     "schedule": {"run_on_start": "bool", "scan_times": "times", "jitter_minutes": "float",
                  "digest_time": "time", "digest_send_if_empty": "bool"},
     "notify": {"enabled": "bool", "price_drop_pct": "float", "suspicious": "suspicious",
-               "require_delivery": "bool", "max_age_days": "int"},
+               "require_delivery": "bool", "max_age_days": "int", "first_scan_max": "int"},
     "market": {"history_days": "int", "min_samples": "int"},
     "scam": {"below_median_ratio": "float", "zero_feedback_below_market": "bool",
              "max_shipping_eur": "float", "max_shipping_ratio": "float"},
@@ -363,7 +363,8 @@ class SettingsManager:
         pnode = wnode.get("profile") if isinstance(wnode, dict) else None
         section = pnode.get(ptype) if isinstance(pnode, dict) else None
         src = w.get("sources") or {}
-        lbc, eb, vi, hf = src.get("leboncoin"), src.get("ebay"), src.get("vinted"), src.get("hfr")
+        lbc, eb, vi, hf, ie = (src.get("leboncoin"), src.get("ebay"), src.get("vinted"), src.get("hfr"),
+                               src.get("interencheres"))
         return {
             "name": name, "title": w.get("title") or name, "enabled": bool(w.get("enabled", True)),
             **{sec: {k: (w.get(sec) or {}).get(k) for k in fields} for sec, fields in WATCH_FIELDS.items()},
@@ -382,6 +383,9 @@ class SettingsManager:
             "hfr": None if hf is None else {
                 "enabled": bool(hf.get("enabled", True)), "queries": list(hf.get("queries") or []),
                 "subcats": list(hf.get("subcats") or [])},
+            "interencheres": None if ie is None else {
+                "enabled": bool(ie.get("enabled", True)), "queries": list(ie.get("queries") or []),
+                "price_max": ie.get("price_max"), "shipping_only": bool(ie.get("shipping_only", False))},
             "profile_type": ptype,
             "profile_yaml": _align_comments(self._dump(section)),
             "yaml": _align_comments(self._dump(wnode)),
@@ -487,7 +491,7 @@ class SettingsManager:
             else:
                 cur["enabled"] = False
             sources["ebay"] = cur
-        for key, extra in (("vinted", ("price_min", "price_max")), ("hfr", ())):
+        for key, extra in (("vinted", ("price_min", "price_max")), ("hfr", ()), ("interencheres", ("price_max",))):
             if key not in form:          # older clients do not know this source: leave it untouched
                 continue
             sf = form.get(key)
@@ -511,6 +515,11 @@ class SettingsManager:
                     cur["subcats"] = subs
                 else:
                     cur.pop("subcats", None)
+            if key == "interencheres":
+                if sf.get("shipping_only"):
+                    cur["shipping_only"] = True
+                else:
+                    cur.pop("shipping_only", None)
             if sf.get("enabled", True):
                 cur.pop("enabled", None)
             else:
@@ -579,7 +588,7 @@ class SettingsManager:
             if not w["thresholds"]:
                 raise SettingsError(f"veille {name} : aucun palier de prix (ni dans la veille, ni à la racine)")
             if not any(k in (cfg.get("sources") or {}) for k in w["sources"]):
-                raise SettingsError(f"veille {name} : aucune source (leboncoin, eBay, Vinted ou HFR)")
+                raise SettingsError(f"veille {name} : aucune source (leboncoin, eBay, Vinted, HFR ou Interenchères)")
         cfg["_path"] = "<settings>"
         return cfg
 

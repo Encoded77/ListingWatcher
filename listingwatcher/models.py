@@ -18,7 +18,7 @@ def worst_status(a: str, b: str) -> str:
 
 @dataclass
 class Listing:
-    source: str                      # "lbc" | "ebay" | "vinted" | "hfr"
+    source: str                      # "lbc" | "ebay" | "vinted" | "hfr" | "ie"
     listing_id: str
     url: str
     title: str
@@ -42,6 +42,8 @@ class Listing:
     returns: str = ""
     status: str = "active"           # active | pending | sold
     posted_at: str = ""
+    ends_at: str = ""                # auctions: ISO UTC end (online) or start of the live sale
+    auction: dict[str, Any] = field(default_factory=dict)   # auctions only (see fetchers/interencheres.py)
     raw: dict[str, Any] = field(default_factory=dict)
 
     @property

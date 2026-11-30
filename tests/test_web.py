@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 
@@ -6,7 +8,7 @@ import pytest
 
 from listingwatcher.models import Decision, Listing, ModelInfo
 from listingwatcher.store import Store
-from listingwatcher.web import WebApp, WebServer
+from listingwatcher.web import PAGE, WebApp, WebServer
 
 
 @pytest.fixture
@@ -81,6 +83,8 @@ def test_review_and_stats(server):
     assert code == 200 and row["review"] == "ignored" and row["note"] == "à appeler"   # the note survives without a note field
     rows = json.loads(_get(srv, "/api/listings?review=none")[1])
     assert rows == []
+    assert json.loads(_get(srv, "/api/listings?review=not_ignored")[1]) == []           # the UI's default view
+    assert [r["listing_id"] for r in json.loads(_get(srv, "/api/listings?review=ignored")[1])] == ["1"]
 
 
 def test_history_and_scan(server):
@@ -109,3 +113,14 @@ def test_ignored_excluded_from_digest_and_notifications(cfg):
     run_scan(ctx)
     assert len(ctx.notifier.sent) == 1
     assert ctx.store.digest_rows() == []
+
+
+def test_page_script_parses(tmp_path):
+    """The whole UI is one inline script: a stray quote in a label blanks every tab."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    js = tmp_path / "page.js"
+    js.write_text(PAGE.split("<script>", 1)[1].rsplit("</script>", 1)[0], encoding="utf-8")
+    out = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr

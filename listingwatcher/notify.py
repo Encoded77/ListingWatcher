@@ -4,6 +4,7 @@ One Notifier per watch: its own topic (optional) and an `enabled` toggle. A sile
 stored and visible in the interface, but sends neither alerts nor digests."""
 from __future__ import annotations
 
+import json
 import logging
 import time
 from typing import Any, Optional
@@ -39,6 +40,7 @@ class Notifier:
         self.profile = profile or Profile()
         self.digest_title = digest_title
         self.enabled = enabled
+        self.auction_enabled = True              # followed auction lots: reminders, outbid, result, even on a silent watch
         self.label = label                       # [label] prefix on titles, when several watches notify
         self.sent: list[dict[str, Any]] = []      # useful in tests and in --dry-run
 
@@ -93,8 +95,12 @@ class Notifier:
         qty = f" ×{info.quantity}" if info.quantity > 1 else ""
         per = self.profile.format_per_unit(decision.per_unit)
         title = f"{prefix}[{src}] {info.label} — {eur(decision.unit_price)}{qty}" + (f" ({per})" if per else "")
+        if listing.auction:
+            title += f" · {self.when(listing.ends_at, listing.auction)}"
 
         lines = [f"Modèle : {info.label}"]
+        if listing.auction:
+            lines.extend(self.auction_lines(listing.auction))
         ship = "inconnu" if listing.shipping is None else eur(listing.shipping) + (" est." if listing.shipping_estimated else "")
         fees = f" + frais {eur(listing.fees)}" if listing.fees else ""
         lines.append(f"Prix rendu : {eur(listing.delivered_price)} ({eur(listing.price)} + port {ship}{fees})")
@@ -126,6 +132,97 @@ class Notifier:
             lines.append(f"⚠ {s}")
         return self.send(title, "\n".join(lines), priority, tags, click=listing.url)
 
+    # ------------------------------------------------------------------ auctions
+    tz = None                                    # set by the pipeline (timezone of the config)
+
+    def when(self, ends_at: str | None, a: dict[str, Any]) -> str:
+        """'fin 03/12 22:18' (online) / 'vente live 26/11 14:30' / 'vente 26/11 14:30', in local time."""
+        from datetime import datetime
+        try:
+            dt = datetime.fromisoformat(str(ends_at or a.get("ends_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            return ""
+        if self.tz is not None:
+            dt = dt.astimezone(self.tz)
+        word = {"online": "fin", "live": "vente live"}.get(a.get("kind"), "vente")
+        return f"{word} {dt:%d/%m %H:%M}"
+
+    def auction_lines(self, a: dict[str, Any], max_bid: float | None = None) -> list[str]:
+        kind = {"online": "en ligne (chronométrée)", "live": "live (en salle, retransmise)",
+                "classic": "en salle (ordres d'achat)"}.get(a.get("kind"), a.get("kind") or "?")
+        lines = [f"Vente {kind} : {a.get('sale_name') or '?'}" + (f", lot {a['lot']}" if a.get("lot") else "")]
+        when = self.when(None, a)
+        if when:
+            lines.append(when[0].upper() + when[1:] + (" (le lot passe plus tard dans la vente)" if a.get("kind") != "online" else ""))
+        if a.get("current_bid"):
+            lines.append(f"Enchère en cours : {eur(a['current_bid'])}")
+        if a.get("starting_price"):
+            lines.append(f"Mise à prix : {eur(a['starting_price'])}")
+        if a.get("estimate_min") or a.get("estimate_max"):
+            lines.append(f"Estimation : {eur(a.get('estimate_min'))} – {eur(a.get('estimate_max'))}")
+        if max_bid:
+            lines.append(f"Ton enchère max : {eur(max_bid)}")
+        if a.get("auctioneer"):
+            lines.append(f"Commissaire-priseur : {a['auctioneer']}")
+        return lines
+
+    def _auction_title(self, row: dict[str, Any], head: str) -> str:
+        src = self.labels.get(row.get("source") or "ie", "Interenchères")
+        label = " ".join(x for x in (row.get("family"), row.get("model")) if x) or (row.get("title") or "")[:60]
+        return (f"[{self.label}] " if self.label else "") + f"{head} [{src}] {label}"
+
+    def auction_reminder(self, row: dict[str, Any], a: dict[str, Any], left: str, notes: list[str],
+                         priority: str = "default") -> bool:
+        if not self.auction_enabled:
+            return False
+        live = a.get("kind") != "online"
+        title = self._auction_title(row, "⏰") + (f" — vente dans {left}" if live else f" — fin dans {left}")
+        lines = [row.get("title") or ""] + self.auction_lines(a, row.get("max_bid"))
+        lines.append(f"Prix rendu au prix actuel : {eur(row.get('unit_price'))}")
+        lines.extend(f"• {n}" for n in notes)
+        return self.send(title, "\n".join(lines), priority, ["alarm_clock", "ie"], click=row.get("url"))
+
+    def auction_outbid(self, row: dict[str, Any], a: dict[str, Any]) -> bool:
+        if not self.auction_enabled:
+            return False
+        title = self._auction_title(row, "📈") + f" — {eur(a.get('current_bid'))} > ta max {eur(row.get('max_bid'))}"
+        lines = [row.get("title") or "", f"Enchère en cours : {eur(a.get('current_bid'))}",
+                 f"Ton enchère max : {eur(row.get('max_bid'))}", self.when(None, a)]
+        return self.send(title, "\n".join(x for x in lines if x), "default", ["chart_with_upwards_trend", "ie"],
+                         click=row.get("url"))
+
+    def auction_result(self, row: dict[str, Any], a: dict[str, Any], delivered: float | None) -> bool:
+        if not self.auction_enabled:
+            return False
+        res = a.get("result") or {}
+        if res.get("sold"):
+            head = f"🔨 adjugé {eur(res.get('price'))}"
+            lines = [row.get("title") or "", f"Adjugé {eur(res.get('price'))}, soit {eur(delivered)} rendu (frais et port compris)"]
+        else:
+            head = "invendu"
+            lines = [row.get("title") or "", "Lot non adjugé" + (" : à surveiller en après-vente" if a.get("kind") != "online" else "")]
+        if row.get("max_bid"):
+            lines.append(f"Ton enchère max : {eur(row['max_bid'])}")
+        return self.send(self._auction_title(row, head), "\n".join(lines), "low", ["hammer", "ie"], click=row.get("url"))
+
+    def first_scan_summary(self, watch_title: str, source: str, decisions: list[Decision]) -> bool:
+        """First scan of a watch on a source: one message instead of one alert per listing already online."""
+        if not self.enabled:
+            return False
+        src = self.labels.get(source, source.upper())
+        prices = sorted(d.unit_price for d in decisions)
+        urgent = sum(1 for d in decisions if d.priority == "urgent" and not d.suspicious)
+        suspicious = sum(1 for d in decisions if d.suspicious)
+        title = (f"[{self.label}] " if self.label else "") + f"[{src}] {watch_title} : {len(decisions)} annonces déjà en ligne"
+        lines = ["Première analyse : enregistrées sans notification une par une, à consulter dans l'interface.",
+                 f"Prix rendus : de {eur(prices[0])} à {eur(prices[-1])}"]
+        if urgent:
+            lines.append(f"Au palier urgent : {urgent}")
+        if suspicious:
+            lines.append(f"Suspectes : {suspicious}")
+        lines.append("Ensuite, seules les nouvelles annonces et les baisses de prix sont notifiées.")
+        return self.send(title, "\n".join(lines), "default", [source, "clipboard"])
+
     def digest(self, rows: list[dict[str, Any]], send_if_empty: bool = False) -> bool:
         if not self.enabled:
             return False
@@ -138,7 +235,13 @@ class Notifier:
             src = self.labels.get(r["source"], r["source"].upper())
             label = " ".join(x for x in (r.get("family"), r.get("model")) if x) or "Modèle inconnu"
             qty = f" ×{r['quantity']}" if (r.get("quantity") or 1) > 1 else ""
-            lines.append(f"{eur(r['unit_price'])}{qty} · [{src}] {label} · {r.get('location') or ''}\n{r['url']}")
+            end = ""
+            if r.get("auction"):
+                try:
+                    end = " · " + self.when(r.get("ends_at"), json.loads(r["auction"]))
+                except ValueError:
+                    end = ""
+            lines.append(f"{eur(r['unit_price'])}{qty} · [{src}] {label} · {r.get('location') or ''}{end}\n{r['url']}")
         more = f"\n… et {len(rows) - 25} autres" if len(rows) > 25 else ""
         title = f"{self.digest_title} — {len(rows)} annonce{'s' if len(rows) > 1 else ''} active{'s' if len(rows) > 1 else ''}"
         return self.send(title, "\n".join(lines) + more, "low", ["clipboard"])

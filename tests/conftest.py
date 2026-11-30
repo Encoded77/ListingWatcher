@@ -47,6 +47,7 @@ def flt(wcfg, profile):
 def with_watch(cfg: dict, watch: str = "hdd", **overrides) -> dict:
     """Copy of the config with one section of a watch overridden: with_watch(cfg, notify={"suspicious": "never"})."""
     out = copy.deepcopy(cfg)
+    out["watches"] = {k: out["watches"][k] for k in ("hdd", "minipc")}   # the pipeline tests pin these two
     w = out["watches"][watch]
     for key, val in overrides.items():
         w[key] = {**w.get(key, {}), **val} if isinstance(val, dict) else val
@@ -58,6 +59,7 @@ def pc8_cfg(cfg):
     """Config where the minipc watch keeps its original settings (8th gen, i5-8400, 8 GB, 250 € max): the pc profile
     tests cover its logic, not the shipped settings, which evolve."""
     out = copy.deepcopy(cfg)
+    out["watches"] = {k: out["watches"][k] for k in ("hdd", "minipc")}   # the pipeline tests pin these two
     w = out["watches"]["minipc"]
     w["profile"]["pc"].update(min_cpu="i5-8400", min_ram_gb=8, min_storage_gb=0)
     w["thresholds"] = [{"max_delivered": 150, "priority": "urgent", "tags": ["fire"]},

@@ -48,7 +48,7 @@ def test_live_path_follows_db(monkeypatch, tmp_path):
 def test_unchanged_form_roundtrip_keeps_data_and_comments(mgr):
     before = load_config(mgr.path)
     snap = mgr.snapshot()
-    for name in ("hdd", "minipc"):
+    for name in ("hdd", "minipc", "steamframe", "steamdeck"):
         snap = mgr.save_watch(name, {"form": _form(snap, name), "version": snap["version"]})
     form = dict(snap["global"], thresholds=snap["thresholds"])
     snap = mgr.save_global({"form": form, "version": snap["version"]})
@@ -139,7 +139,7 @@ def test_create_duplicate_toggle_delete_restore(mgr):
     snap = mgr.set_enabled("velo-2", True, snap["version"])
     assert "velo-2" in load_config(mgr.path)["watches"]
     snap = mgr.delete_watch("velo-2", snap["version"])
-    assert [w["name"] for w in snap["watches"]] == ["hdd", "minipc", "velo"]
+    assert [w["name"] for w in snap["watches"]] == ["hdd", "minipc", "steamframe", "steamdeck", "velo"]
     # history: most recent first, ASCII file name
     reasons = [h["reason"] for h in mgr.history()]
     assert reasons[0] == "suppression velo 2" and reasons[-1] == "creation velo"
@@ -151,6 +151,8 @@ def test_create_duplicate_toggle_delete_restore(mgr):
 
 def test_disabled_watch_is_still_validated(mgr):
     mgr.set_enabled("minipc", False, None)
+    mgr.set_enabled("steamframe", False, None)
+    mgr.set_enabled("steamdeck", False, None)
     form = {**_form(mgr.snapshot(), "minipc"), "profile_type": "keywords", "profile_yaml": 'model_regex: "(("'}
     with pytest.raises(SettingsError):
         mgr.save_watch("minipc", {"form": form})
@@ -245,7 +247,7 @@ def _call(srv, path, payload=None):
 def test_settings_api(server):
     srv, reloads = server
     code, snap = _call(srv, "/api/settings")
-    assert code == 200 and snap["editable"] and [w["name"] for w in snap["watches"]] == ["hdd", "minipc"]
+    assert code == 200 and snap["editable"] and [w["name"] for w in snap["watches"]] == ["hdd", "minipc", "steamframe", "steamdeck"]
     assert snap["profile_types"] == ["hdd", "keywords", "pc"] and "urgent" in snap["priorities"]
     form = _form(snap, "minipc")
     code, out = _call(srv, "/api/settings/classify", {"name": "minipc", "form": form, "title": "Lenovo M90q Gen 2 i5-11500T 16 Go 512 Go SSD",
@@ -318,3 +320,36 @@ def test_hfr_subcat_is_validated(mgr):
     form = dict(_form(mgr.snapshot(), "minipc"), hfr={"queries": "m90q", "subcats": "../etc"})
     with pytest.raises(SettingsError, match="subcats"):
         mgr.save_watch("minipc", {"form": form})
+
+
+def test_interencheres_source_from_the_form(mgr):
+    snap = mgr.snapshot()
+    form = _form(snap, "minipc")
+    form["interencheres"] = {"enabled": True, "queries": "mini pc\n lenovo ", "price_max": "300", "shipping_only": True}
+    snap = mgr.save_watch("minipc", {"form": form, "version": snap["version"]})
+    src = load_config(mgr.path)["watches"]["minipc"]["sources"]
+    assert src["interencheres"] == {"queries": ["mini pc", "lenovo"], "price_max": 300.0, "shipping_only": True}
+    view = next(w for w in snap["watches"] if w["name"] == "minipc")
+    assert view["interencheres"] == {"enabled": True, "queries": ["mini pc", "lenovo"], "price_max": 300.0,
+                                     "shipping_only": True}
+    form = dict(_form(snap, "minipc"), interencheres=dict(view["interencheres"], shipping_only=False, price_max=""))
+    mgr.save_watch("minipc", {"form": form})
+    assert load_config(mgr.path)["watches"]["minipc"]["sources"]["interencheres"] == {"queries": ["mini pc", "lenovo"]}
+
+
+def test_web_max_bid(tmp_path):
+    from listingwatcher.store import Store
+    from listingwatcher.web import WebApp
+    from listingwatcher.models import Decision, Listing, ModelInfo
+    db = str(tmp_path / "x.sqlite")
+    s = Store(db)
+    s.upsert("hdd", Listing("ie", "1", "u", "t", 10.0, auction={"kind": "online"}), ModelInfo("accept"),
+             Decision(True, "default", "default", 10.0))
+    s.add_reminders("hdd", "ie", "1", ["r60", "outbid"])
+    app = WebApp(store_factory=lambda: Store(db))
+    row = app.set_review("hdd", "ie", "1", "starred", None, "85,5")
+    assert row["max_bid"] == 85.5 and row["review"] == "starred" and json.loads(row["reminders"]) == ["r60"]
+    assert app.set_review("hdd", "ie", "1", "starred", None)["max_bid"] == 85.5      # absent: kept
+    assert app.set_review("hdd", "ie", "1", "", None, None)["max_bid"] is None
+    with pytest.raises(ValueError):
+        app.set_review("hdd", "ie", "1", "", None, "-3")

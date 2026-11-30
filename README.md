@@ -1,7 +1,7 @@
 # ListingWatcher
 
 Listing watch (hard drives, mini PCs, or any object described by a profile) on **leboncoin**, **eBay**
-(FR + DE), **Vinted** and the **HFR** forum's "Achats & Ventes" with **ntfy** notifications: new kept listing, price drop ≥ 5 %, daily digest, review web UI.
+(FR, DE, GB, IT, ES, NL, all filtered on delivery to France), **Vinted**, the **HFR** forum's "Achats & Ventes" with **ntfy** notifications: new kept listing, price drop ≥ 5 %, daily digest, review web UI.
 Docker container, SQLite database, secrets via environment variables.
 
 Several **watches** live in the same process without mixing their flows: each has its own profile,
@@ -61,7 +61,9 @@ another watch.
    (active / pending / sold / gone, the worst one wins), price history, notified price. A database
    predating watches is migrated at startup, its rows attached to the `hdd` watch.
 5. **Notification**: `listingwatcher/notify.py`, one notifier per watch: one alert per new kept listing or
-   drop ≥ 5 %, never a duplicate; digest at 8 am of the listings still active. A silent watch
+   drop ≥ 5 %, never a duplicate; digest at 8 am of the listings still active. The first scan of a watch
+   on a source that would alert more than `notify.first_scan_max` (10) listings sends one summary instead,
+   the listings keep their price as the reference for later drops. A silent watch
    sends nothing. Technical alerts (blocked source) always go out, on the global topic.
 6. **Web UI**: `listingwatcher/web.py`, port 8080 in the container (8004 on the host): one tab per watch,
    listing review (filters status / kept / source / review, search, sort), starred ★, seen ✓,
@@ -139,7 +141,7 @@ copy), `--db`, `--log-level`.
   `shipping_eur` (Vinted's estimated relay shipping); `list_pages`, `topic_max_per_scan` (HFR: topic list pages read
   per sub-forum, opening posts read per watch and scan; an untouched topic is served from a cache).
 - `watches.<watch>`: `title`, `enabled`, `notify` (`enabled`, `price_drop_pct`, `suspicious`
-  (`separate` = separate low-priority alert, `never`), `require_delivery`, `max_age_days`, per-watch ntfy
+  (`separate` = separate low-priority alert, `never`), `require_delivery`, `max_age_days`, `first_scan_max`, per-watch ntfy
   `topic`, `label` prefix for titles), `thresholds` (tiers on the delivered price per item → ntfy priority and
   tags), `market.reference_unit_price`, `market.min_unit_price` (price floor: cheaper listings are
   accessories or fake prices and are ignored), `scam`, `profile` (`type` + section of the same name) and `sources`:
@@ -185,6 +187,30 @@ versions are kept in `config-history/` next to the copy, viewable and restorable
 When the image's `config.yaml` changes (new deployment), its changes **do not apply** by themselves:
 a banner reports it in the general settings, with a "Réinitialiser depuis l'image" (reset from the image) button
 (the current version goes into the history). The UI has no authentication: it stays on the LAN.
+
+## Auctions (Interenchères)
+
+The `interencheres` source reads the upcoming lots of French auction houses on interencheres.com through
+the JSON search API the site itself uses (`search.interencheres.com`; the site's `/recherche` pages are
+disallowed by its robots.txt and are never read) and, for timed online sales, the current bids over the
+site's anonymous socket.io feed (`realtime.interencheres.com`). Three kinds of sale: **en ligne** (timed,
+each lot has its own end, extended by late bids), **live** (in the room, broadcast: the date is the start
+of the sale) and **en salle** (absentee bids only).
+
+- **Price**: the reference hammer price is the highest of the current bid, the starting price and the low
+  estimate (the high one when the low is symbolic); the buyer's premium of the sale (%) is added as fees,
+  plus `shipping_eur` when the lot ships (pick-up only lots get `delivery: false`).
+- **Filter**: the marketplace scam heuristics do not apply; the price floor only warns (liquidation sales
+  start a GPU at 5 €). Each kept lot carries the **max bid** per notifying tier: the hammer price that keeps
+  the delivered price under that tier, premium and shipping included.
+- **Follow a lot** with ★ or a **max bid** (« ma max » field in the UI). A tick every `auction.tick_minutes`
+  (5) then refreshes its current bid, sends **reminders** before the end or the start of the sale
+  (`auction.reminders_min`, 24 h / 1 h / 10 min), **one alert when the bid passes your max**, and the
+  **result** (hammer price or unsold). Followed lots notify even on a silent watch (`auction.notify_followed`);
+  `auction.remind: kept` extends the reminders to every kept lot.
+- **End of a lot**: an online lot is settled from its last bid; a live / classic lot from the search API
+  (`pricing.auctioned`) from 2 h after the start of the sale, given up after `live_settle_hours`. Lots are
+  never marked gone just because they left the search. The hammer price stays in the price history.
 
 ## Degraded mode
 

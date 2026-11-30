@@ -59,7 +59,7 @@ def test_no_active_watch_rejected():
 
 
 def test_shipped_config_has_both_watches(cfg):
-    assert list(cfg["watches"]) == ["hdd", "minipc"]
+    assert list(cfg["watches"]) == ["hdd", "minipc", "steamframe", "steamdeck"]
     hdd, pc = cfg["watches"]["hdd"], cfg["watches"]["minipc"]
     assert hdd["notify"]["enabled"] is True and pc["notify"]["enabled"] is False
     assert pc["thresholds"][-1]["max_delivered"] == 600

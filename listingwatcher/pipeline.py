@@ -16,13 +16,15 @@ from .config import env, watch_source_cfg
 from .fetchers import REGISTRY, BaseFetcher, build_fetchers, reset_transports
 from .fetchers.http import BlockedError
 from .filtering import Filter
-from .models import FetchResult, Listing
+from .models import Decision, FetchResult, Listing, ModelInfo
 from .profiles import load_profile
 from .profiles.base import Profile
 from .notify import Notifier
 from .store import Store, WatchStore, utcnow
 
 log = logging.getLogger("listingwatcher.pipeline")
+
+Alert = tuple[Listing, ModelInfo, Decision, str, float | None]   # listing, info, decision, event, notified price
 
 
 @dataclass
@@ -108,6 +110,7 @@ def build_app(cfg: dict[str, Any], db_path: str | None = None, dry_run: bool = F
         label = str(ncfg.get("label") or "") if len(notifying) > 1 else str(ncfg.get("label") or "")
         notifier = _notifier(cfg, wcfg, profile, dry_run, enabled=bool(ncfg.get("enabled", True)),
                              digest_title=f"Digest {wcfg['title']}", label=label)
+        notifier.tz = app.tz
         wstore = store.for_watch(name)
         flt = Filter(wcfg, market=wstore, profile=profile)
         ctx = Context(cfg, wcfg, wstore, notifier, profile, flt, system_notifier=system)
@@ -137,62 +140,82 @@ def process_result(ctx: Context, result: FetchResult, fetcher: BaseFetcher | Non
     suspicious_mode = str(notify_cfg.get("suspicious", "separate"))
     scfg = ctx.source_cfg(result.source)
     detail_budget = int(scfg.get("detail_max_per_scan", 12) or 0)
+    # first scan of this watch on this source: past `first_scan_max` alerts, one summary instead of a flood
+    first_scan_max = int(notify_cfg.get("first_scan_max", 10) or 0)
+    first_scan = bool(result.listings) and not ctx.store.has_listings(result.source)
 
     counts = {"fetched": len(result.listings), "new": 0, "kept": 0, "notified": 0, "rejected": 0,
               "enriched": 0, "gone": 0}
     seen: set[str] = set()
-    for listing in result.listings:
-        seen.add(listing.listing_id)
-        info, decision = evaluate(ctx, listing)
-        prev = ctx.store.get(listing.source, listing.listing_id)
-        is_new = prev is None
+    pending: list[Alert] = []
+    try:
+        for listing in result.listings:
+            seen.add(listing.listing_id)
+            info, decision = evaluate(ctx, listing)
+            prev = ctx.store.get(listing.source, listing.listing_id)
+            is_new = prev is None
 
-        # second pass: detail page only for a new, kept listing
-        if (is_new and decision.keep and fetcher is not None and fetcher.supports_enrich
-                and counts["enriched"] < detail_budget):
-            try:
-                if fetcher.enrich(listing):
-                    counts["enriched"] += 1
-                    info, decision = evaluate(ctx, listing)
-            except BlockedError:
-                raise
-            except Exception as e:  # noqa: BLE001
-                log.warning("enrichment failed for %s: %s", listing.url, e)
+            # second pass: detail page only for a new, kept listing
+            if (is_new and decision.keep and fetcher is not None and fetcher.supports_enrich
+                    and counts["enriched"] < detail_budget):
+                try:
+                    if fetcher.enrich(listing):
+                        counts["enriched"] += 1
+                        info, decision = evaluate(ctx, listing)
+                except BlockedError:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    log.warning("enrichment failed for %s: %s", listing.url, e)
 
-        ctx.store.upsert(listing, info, decision)
-        if is_new:
-            counts["new"] += 1
-        if not decision.keep:
-            counts["rejected"] += 1
-            continue
-        counts["kept"] += 1
-        if not ctx.notifier.enabled:
-            continue
+            ctx.store.upsert(listing, info, decision)
+            if is_new:
+                counts["new"] += 1
+            if not decision.keep:
+                counts["rejected"] += 1
+                continue
+            counts["kept"] += 1
+            if not ctx.notifier.enabled:
+                continue
 
-        current = ctx.store.get(listing.source, listing.listing_id) or {}
-        if current.get("status") != "active" or (current.get("review") or "") == "ignored":
-            continue
-        notified_price = prev.get("notified_price") if prev else None
-        event = None
-        if notified_price is None:
-            event = "new"
-        elif decision.unit_price <= notified_price * (1 - drop_pct):
-            event = "price_drop"
-        if event is None:
-            continue
-        if decision.suspicious and suspicious_mode == "never":
-            log.info("suspicious, not notified: %s (%s)", listing.title, "; ".join(decision.suspicious))
-            continue
-        if ctx.notifier.listing_alert(listing, info, decision, event, prev_unit=notified_price):
-            ctx.store.mark_notified(listing.source, listing.listing_id, decision.unit_price)
-            counts["notified"] += 1
-        log.info("%s %s/%s | %s | %.0f €/item | %s", event.upper(), ctx.watch, listing.source, info.label,
-                 decision.unit_price, listing.url)
+            current = ctx.store.get(listing.source, listing.listing_id) or {}
+            if current.get("status") != "active" or (current.get("review") or "") == "ignored":
+                continue
+            notified_price = prev.get("notified_price") if prev else None
+            event = None
+            if notified_price is None:
+                event = "new"
+            elif decision.unit_price <= notified_price * (1 - drop_pct):
+                event = "price_drop"
+            if event is None:
+                continue
+            if decision.suspicious and suspicious_mode == "never":
+                log.info("suspicious, not notified: %s (%s)", listing.title, "; ".join(decision.suspicious))
+                continue
+            pending.append((listing, info, decision, event, notified_price))
+    finally:                                      # a block mid-scan still settles what was already stored
+        _send_alerts(ctx, result.source, pending, counts, summarize=first_scan and 0 < first_scan_max < len(pending))
 
     if result.complete:
         gone_after = int(scfg.get("gone_after_missing_scans", 2))
         counts["gone"] = ctx.store.mark_missing(result.source, seen, gone_after)
     return counts
+
+
+def _send_alerts(ctx: Context, source: str, pending: list[Alert], counts: dict[str, int], summarize: bool) -> None:
+    """Alert by alert, or one summary for a first scan (the listings get their reference price, not a notification)."""
+    if summarize:
+        for listing, _info, decision, _event, _prev in pending:
+            ctx.store.mark_baseline(listing.source, listing.listing_id, decision.unit_price)
+        if ctx.notifier.first_scan_summary(ctx.title, source, [p[2] for p in pending]):
+            counts["notified"] += 1
+        log.info("first scan %s/%s: %d listings summarized in one notification", ctx.watch, source, len(pending))
+        return
+    for listing, info, decision, event, notified_price in pending:
+        if ctx.notifier.listing_alert(listing, info, decision, event, prev_unit=notified_price):
+            ctx.store.mark_notified(listing.source, listing.listing_id, decision.unit_price)
+            counts["notified"] += 1
+        log.info("%s %s/%s | %s | %.0f €/item | %s", event.upper(), ctx.watch, listing.source, info.label,
+                 decision.unit_price, listing.url)
 
 
 def run_scan(ctx: Context) -> dict[str, dict[str, int]]:

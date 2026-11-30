@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from listingwatcher.fetchers.base import MissingCredentials
-from listingwatcher.fetchers.ebay import EbayFetcher, summary_to_listing
+from listingwatcher.fetchers.ebay import EbayFetcher, fr_item_url, summary_to_listing
 
 FIX = json.loads((Path(__file__).parent / "fixtures" / "ebay_search.json").read_text(encoding="utf-8"))
 
@@ -50,7 +50,7 @@ def test_fetch_with_mocked_api(cfg):
             return httpx.Response(200, json={"access_token": "tok", "expires_in": 7200})
         if "/item_summary/search" in request.url.path:
             assert request.headers["authorization"] == "Bearer tok"
-            assert request.headers["x-ebay-c-marketplace-id"] in ("EBAY_FR", "EBAY_DE")
+            assert request.headers["x-ebay-c-marketplace-id"] in ("EBAY_FR", "EBAY_DE", "EBAY_GB", "EBAY_IT", "EBAY_ES", "EBAY_NL")
             assert "contextualLocation=country%3DFR%2Czip%3D75001" == request.headers["x-ebay-c-enduserctx"]
             flt = request.url.params["filter"]
             assert "deliveryCountry:FR" in flt and "conditionIds:{" in flt and "price:[60..400]" in flt
@@ -77,3 +77,9 @@ def test_fetch_with_mocked_api(cfg):
     assert f.enrich(l)
     assert l.description.startswith("MPN: ST8000VN004") and "Power-On Hours: 12000" in l.description
     assert l.quantity == 3 and l.returns == "acceptés 30 day" and l.seller_type == "pro"
+
+
+def test_item_url_points_at_ebay_fr():
+    assert fr_item_url("https://www.ebay.de/itm/123456789012?_skw=AI+Max&hash=item2b55") == "https://www.ebay.fr/itm/123456789012"
+    assert fr_item_url("https://www.ebay.fr/itm/223456789012") == "https://www.ebay.fr/itm/223456789012"
+    assert summary_to_listing(FIX["itemSummaries"][0], "EBAY_DE").url == "https://www.ebay.fr/itm/123456789012"

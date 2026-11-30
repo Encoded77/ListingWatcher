@@ -1,4 +1,4 @@
-"""eBay through the official Browse API (OAuth client credentials), marketplaces EBAY_FR and EBAY_DE.
+"""eBay through the official Browse API (OAuth client credentials), one call per marketplace (EBAY_FR, EBAY_DE, EBAY_GB...
 
 Search: /buy/browse/v1/item_summary/search with the conditionIds, price, deliveryCountry=FR filters,
 and the X-EBAY-C-ENDUSERCTX header (contextualLocation) so that shipping is computed to France.
@@ -36,6 +36,12 @@ def _html_to_text(html: str) -> str:
     return re.sub(r"[ \t]+", " ", unescape(text)).strip()
 
 
+def fr_item_url(url: str) -> str:
+    """Point the item link at ebay.fr whatever the marketplace it was found on (an item id opens on every
+    site), without the search tracking query (?_skw=...&hash=...)."""
+    return re.sub(r"^https://www\.ebay\.[a-z.]+/itm/(\d+).*$", r"https://www.ebay.fr/itm/\1", url)
+
+
 def summary_to_listing(item: dict[str, Any], marketplace: str) -> Optional[Listing]:
     price = item.get("price") or {}
     if (price.get("currency") or "EUR") != "EUR":
@@ -53,7 +59,7 @@ def summary_to_listing(item: dict[str, Any], marketplace: str) -> Optional[Listi
     return Listing(
         source=SOURCE,
         listing_id=str(item.get("itemId")),
-        url=item.get("itemWebUrl") or "",
+        url=fr_item_url(item.get("itemWebUrl") or ""),
         title=item.get("title") or "",
         price=float(price.get("value") or 0),
         shipping=shipping,

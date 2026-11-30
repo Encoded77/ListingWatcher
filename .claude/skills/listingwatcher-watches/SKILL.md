@@ -1,6 +1,6 @@
 ---
 name: listingwatcher-watches
-description: Add, edit, duplicate, disable or remove a watch ("veille") in ListingWatcher, the leboncoin + eBay + Vinted + HFR listing monitor at C:\Code\ListingWatcher. Use whenever the request is to watch a new kind of item (a GPU, a bike, a mini PC, a disk model…), change what an existing watch searches for (leboncoin slugs, eBay/Vinted/HFR queries), adjust its price tiers, notification, anti-scam or profile rules (keywords, catalogue, CPU floor), or test how a listing title would be classified. Covers config.yaml `watches`, the three profiles (hdd, pc, keywords), the CLI checks (probe, classify, pytest) and the live settings API of a running instance.
+description: Add, edit, duplicate, disable or remove a watch ("veille") in ListingWatcher, the leboncoin + eBay + Vinted + HFR + Interenchères (auctions) listing monitor at C:\Code\LabApps\ListingWatcher. Use whenever the request is to watch a new kind of item (a GPU, a bike, a mini PC, a disk model…), change what an existing watch searches for (leboncoin slugs, eBay/Vinted/HFR/Interenchères queries), adjust its price tiers, notification, anti-scam or profile rules (keywords, catalogue, CPU floor), or test how a listing title would be classified. Covers config.yaml `watches`, the three profiles (hdd, pc, keywords), the CLI checks (probe, classify, pytest) and the live settings API of a running instance.
 ---
 
 # ListingWatcher watches
@@ -38,7 +38,7 @@ watches:
     notify:
       enabled: true                # false = silent watch: stored + reviewable, never notified, no digest
       # topic: annonces-gpu        # own ntfy topic (default NTFY_TOPIC) ; label: title prefix
-      # price_drop_pct, suspicious (separate|never), require_delivery, max_age_days override the root
+      # price_drop_pct, suspicious (separate|never), require_delivery, max_age_days, first_scan_max override the root
     thresholds:                    # on the DELIVERED price per item (price + shipping to FR + buyer fee) / lot size
       - {max_delivered: 300, priority: urgent, tags: [fire]}
       - {max_delivered: 400, priority: default, tags: []}
@@ -65,6 +65,10 @@ watches:
       hfr:
         queries: ["3080"]          # every word must appear in the sale topic's title
         # subcats: [Hardware]      # "Achats & Ventes" sub-forums (name in the URL), default Hardware
+      interencheres:
+        queries: ["carte graphique", "geforce"]   # auction lots; the search wants real words, not models
+        # price_max: 800           # reference hammer price above this: dropped
+        # shipping_only: true      # drop pick-up-only lots
     profile:
       type: keywords               # hdd | pc | keywords ; the section below carries the same name
       keywords:
@@ -150,13 +154,18 @@ condition_code) -> ModelInfo` (verdict `accept`/`reject`, `family`, `model`, `re
   `max_pages` in the watch's own `leboncoin` section for a busy slug (the fetcher stops at the last page
   anyway). Generic slugs ("ryzen-ai-max") return mostly noise; product-name slugs are precise.
 - **eBay**: `category_ids` from the category page URL / Browse API; queries are plain keyword searches
-  across `sources.ebay.marketplaces` (FR + DE by default). Without `EBAY_CLIENT_ID` the source is off.
+  across `sources.ebay.marketplaces` (FR, DE, GB, IT, ES, NL by default). Without `EBAY_CLIENT_ID` the source is off.
 - **Vinted**: plain search text, like the site's search box. Results are fuzzy and newest first (96 per
   page): keep queries short and let the profile reject the noise. `price_min`/`price_max` cut the noise at
   the source. Shipping is estimated (`sources.vinted.shipping_eur`), the buyer-protection fee is exact.
 - **HFR**: short queries matched on sale topic titles (`[VDS]`, "vends"…), all words required: `3090`,
   `mac studio`. Only the first `list_pages` pages of each sub-forum are read (recent activity), so HFR
   catches fresh or bumped topics, not the archive. A topic without a readable price is skipped.
+- **Interenchères**: auction lots. The search matches whole words of titles and descriptions and returns
+  few lots: "rtx 3090" usually finds nothing while "carte graphique" or "geforce" find the liquidation
+  lots; let the profile filter. Prices are reference hammer prices (current bid / starting price /
+  estimate) + the sale's buyer premium + `shipping_eur` when the lot ships. Reminders, outbid and result
+  alerts are per lot (★ or a max bid in the UI), set under the root `auction:` section.
 
 ## Workflow
 
@@ -221,6 +230,8 @@ to check what came in.
 - `require_any` empty = accept everything the searches return; the slugs then do all the filtering.
 - `condition_code == "parts"` (leboncoin « pour pièces », eBay 7000) is rejected by every profile
   before keywords run.
+- A new watch's first scan on a source sends one summary instead of more than `notify.first_scan_max` (10)
+  alerts: a busy market (consoles, phones) does not flood ntfy with the listings already online.
 - `notify.enabled: false` also silences the digest; scan-blocked alerts still go to the global topic.
 - Old single-watch config (profile at the root, no `watches`) is still accepted and wrapped into a watch
   named `hdd`; do not write new configs that way.

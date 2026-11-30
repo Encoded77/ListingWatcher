@@ -53,6 +53,10 @@ _LISTING_COLS = """
     note TEXT DEFAULT '',
     posted_at TEXT,
     attrs TEXT,
+    ends_at TEXT,
+    auction TEXT,
+    max_bid REAL,
+    reminders TEXT DEFAULT '[]',
     PRIMARY KEY (watch, source, listing_id)
 """
 
@@ -105,7 +109,8 @@ class Store:
 
     def _migrate(self) -> None:
         cols = self._cols("listings")
-        for name, ddl in (("review", "TEXT DEFAULT ''"), ("note", "TEXT DEFAULT ''"), ("posted_at", "TEXT"), ("attrs", "TEXT")):
+        for name, ddl in (("review", "TEXT DEFAULT ''"), ("note", "TEXT DEFAULT ''"), ("posted_at", "TEXT"), ("attrs", "TEXT"),
+                          ("ends_at", "TEXT"), ("auction", "TEXT"), ("max_bid", "REAL"), ("reminders", "TEXT DEFAULT '[]'")):
             if name not in cols:
                 self.db.execute(f"ALTER TABLE listings ADD COLUMN {name} {ddl}")
         if "watch" not in cols:
@@ -125,6 +130,9 @@ class Store:
         self.db.executescript(
             "CREATE INDEX IF NOT EXISTS ix_price_history_model ON price_history (watch, model, seen_at);"
             "CREATE INDEX IF NOT EXISTS ix_price_history_family ON price_history (watch, family, seen_at);"
+            # the market median picks each listing's latest point: without this index every candidate rescans
+            # the whole history (23 s per listing at 14 000 points, a scan of several hours)
+            "CREATE INDEX IF NOT EXISTS ix_price_history_listing ON price_history (watch, source, listing_id, id);"
         )
         self.db.commit()
 
@@ -166,6 +174,8 @@ class Store:
             delivery=None if listing.delivery is None else int(listing.delivery),
             attrs=json.dumps(info.attrs, ensure_ascii=False, default=str), status=status, last_seen=ts, missed_scans=0,
             posted_at=listing.posted_at or None,
+            ends_at=listing.ends_at or None,
+            auction=json.dumps(listing.auction, ensure_ascii=False, default=str) if listing.auction else None,
             raw=json.dumps(listing.raw, ensure_ascii=False, default=str)[:20000],
         )
         if prev is None:
@@ -207,10 +217,21 @@ class Store:
         )
         self.db.commit()
 
+    def mark_baseline(self, watch: str, source: str, listing_id: str, unit_price: float) -> None:
+        """Reference price of a listing summarized instead of notified: later drops are measured from it."""
+        self.db.execute("UPDATE listings SET notified_price=? WHERE watch=? AND source=? AND listing_id=?",
+                        (unit_price, watch, source, listing_id))
+        self.db.commit()
+
+    def has_listings(self, watch: str, source: str) -> bool:
+        return self.db.execute("SELECT 1 FROM listings WHERE watch=? AND source=? LIMIT 1",
+                               (watch, source)).fetchone() is not None
+
     def mark_missing(self, watch: str, source: str, seen_ids: set[str], gone_after: int = 2) -> int:
         """Listings of this watch and source missing from this scan: bump the counter, then status 'gone'."""
         rows = self.db.execute(
-            "SELECT listing_id, missed_scans FROM listings WHERE watch=? AND source=? AND status IN ('active','pending')",
+            "SELECT listing_id, missed_scans FROM listings WHERE watch=? AND source=? AND status IN ('active','pending')"
+            " AND auction IS NULL",
             (watch, source),
         ).fetchall()
         gone = 0
@@ -265,6 +286,8 @@ class Store:
             where.append("source=?"); args.append(source)
         if review == "none":
             where.append("COALESCE(review,'')=''")
+        elif review == "not_ignored":
+            where.append("COALESCE(review,'')<>'ignored'")
         elif review:
             where.append("review=?"); args.append(review)
         if not include_suspicious:
@@ -282,6 +305,55 @@ class Store:
         else:
             self.db.execute("UPDATE listings SET review=?, note=? WHERE watch=? AND source=? AND listing_id=?",
                             (review, note[:1000], watch, source, listing_id))
+        self.db.commit()
+
+    def set_max_bid(self, watch: str, source: str, listing_id: str, max_bid: Optional[float]) -> None:
+        """The user's own ceiling on an auction lot: reminders show it, a higher current bid alerts once.
+        A new ceiling re-arms the outbid alert."""
+        self.db.execute("UPDATE listings SET max_bid=? WHERE watch=? AND source=? AND listing_id=?",
+                        (max_bid, watch, source, listing_id))
+        row = self.get(watch, source, listing_id)
+        if row:
+            sent = [k for k in json.loads(row.get("reminders") or "[]") if not k.startswith("outbid")]
+            self.db.execute("UPDATE listings SET reminders=? WHERE watch=? AND source=? AND listing_id=?",
+                            (json.dumps(sent), watch, source, listing_id))
+        self.db.commit()
+
+    # ------------------------------------------------------------------ auctions
+    def auction_rows(self, source: str = "ie", watch: str = "") -> list[dict[str, Any]]:
+        """Auction lots still running (active or pending), every watch unless `watch` is given."""
+        sql = ("SELECT * FROM listings WHERE source=? AND status IN ('active','pending') AND auction IS NOT NULL"
+               + (" AND watch=?" if watch else "") + " ORDER BY ends_at")
+        return [{k: v for k, v in dict(r).items() if k != "raw"}
+                for r in self.db.execute(sql, (source, watch) if watch else (source,))]
+
+    def update_auction(self, watch: str, source: str, listing_id: str, auction: dict[str, Any], price: float,
+                       fees: float, delivered: float, unit_price: float, tier: Optional[str] = None,
+                       status: Optional[str] = None, now: datetime | None = None) -> None:
+        """New state of a running lot (current bid, end, result). A price change adds a history point."""
+        prev = self.get(watch, source, listing_id)
+        if prev is None:
+            return
+        ts = iso(now or utcnow())
+        self.db.execute(
+            "UPDATE listings SET auction=?, ends_at=?, price=?, fees=?, delivered=?, unit_price=?, tier=COALESCE(?, tier),"
+            " status=COALESCE(?, status), last_seen=? WHERE watch=? AND source=? AND listing_id=?",
+            (json.dumps(auction, ensure_ascii=False, default=str), auction.get("ends_at") or prev["ends_at"], price, fees,
+             delivered, unit_price, tier, status, ts, watch, source, listing_id))
+        if prev["unit_price"] is None or abs((prev["unit_price"] or 0) - unit_price) > 0.005:
+            self.db.execute(
+                "INSERT INTO price_history (watch, source, listing_id, seen_at, price, delivered, unit_price, model, family)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                (watch, source, listing_id, ts, price, delivered, unit_price, prev["model"], prev["family"]))
+        self.db.commit()
+
+    def add_reminders(self, watch: str, source: str, listing_id: str, keys: list[str]) -> None:
+        row = self.get(watch, source, listing_id)
+        if not row:
+            return
+        sent = list(dict.fromkeys(json.loads(row.get("reminders") or "[]") + list(keys)))
+        self.db.execute("UPDATE listings SET reminders=? WHERE watch=? AND source=? AND listing_id=?",
+                        (json.dumps(sent), watch, source, listing_id))
         self.db.commit()
 
     def price_history(self, watch: str, source: str, listing_id: str) -> list[dict[str, Any]]:
@@ -400,6 +472,12 @@ class WatchStore:
     def mark_notified(self, source, listing_id, unit_price, now=None):
         return self.store.mark_notified(self.watch, source, listing_id, unit_price, now)
 
+    def mark_baseline(self, source, listing_id, unit_price):
+        return self.store.mark_baseline(self.watch, source, listing_id, unit_price)
+
+    def has_listings(self, source):
+        return self.store.has_listings(self.watch, source)
+
     def mark_missing(self, source, seen_ids, gone_after=2):
         return self.store.mark_missing(self.watch, source, seen_ids, gone_after)
 
@@ -411,6 +489,19 @@ class WatchStore:
 
     def price_history(self, source, listing_id):
         return self.store.price_history(self.watch, source, listing_id)
+
+    def set_max_bid(self, source, listing_id, max_bid):
+        return self.store.set_max_bid(self.watch, source, listing_id, max_bid)
+
+    def auction_rows(self, source="ie"):
+        return self.store.auction_rows(source, self.watch)
+
+    def update_auction(self, source, listing_id, auction, price, fees, delivered, unit_price, tier=None, status=None, now=None):
+        return self.store.update_auction(self.watch, source, listing_id, auction, price, fees, delivered, unit_price,
+                                         tier, status, now)
+
+    def add_reminders(self, source, listing_id, keys):
+        return self.store.add_reminders(self.watch, source, listing_id, keys)
 
     def median_unit_price(self, model, family):
         return self.store.median_unit_price(self.watch, model, family)

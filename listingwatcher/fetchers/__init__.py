@@ -13,6 +13,7 @@ from ..config import watch_source_cfg
 from .base import BaseFetcher, MissingCredentials
 from .ebay import EbayFetcher
 from .hfr import HfrFetcher
+from .interencheres import InterencheresFetcher
 from .leboncoin import LeboncoinFetcher
 from .vinted import VintedFetcher
 
@@ -23,6 +24,7 @@ REGISTRY: dict[str, type[BaseFetcher]] = {
     "ebay": EbayFetcher,
     "vinted": VintedFetcher,
     "hfr": HfrFetcher,
+    "interencheres": InterencheresFetcher,
 }
 
 
@@ -60,4 +62,4 @@ def reset_transports(transports: dict[str, Any]) -> None:
 
 
 __all__ = ["BaseFetcher", "MissingCredentials", "REGISTRY", "build_fetchers", "reset_transports",
-           "EbayFetcher", "HfrFetcher", "LeboncoinFetcher", "VintedFetcher"]
+           "EbayFetcher", "HfrFetcher", "InterencheresFetcher", "LeboncoinFetcher", "VintedFetcher"]

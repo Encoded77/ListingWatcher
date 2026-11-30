@@ -172,12 +172,23 @@ class WebApp:
                 "per_unit": profile.format_per_unit(decision.per_unit) if price else "",
                 "attrs": profile.attr_lines(info)}
 
-    def set_review(self, watch: str, source: str, listing_id: str, review: str, note: Optional[str]) -> dict[str, Any]:
+    def set_review(self, watch: str, source: str, listing_id: str, review: str, note: Optional[str],
+                   max_bid: Any = "keep") -> dict[str, Any]:
+        """`max_bid`: "keep" (absent from the request) leaves it, None / "" clears it, a number sets it."""
         if review not in REVIEWS:
             raise ValueError("review invalide")
+        if max_bid != "keep" and max_bid not in (None, ""):
+            try:
+                max_bid = float(str(max_bid).replace(",", "."))
+            except ValueError:
+                raise ValueError("enchère max invalide") from None
+            if max_bid <= 0:
+                raise ValueError("enchère max invalide")
         s = self.store_factory()
         try:
             s.set_review(watch, source, listing_id, review, note)
+            if max_bid != "keep":
+                s.set_max_bid(watch, source, listing_id, None if max_bid in (None, "") else max_bid)
             return s.get(watch, source, listing_id) or {}
         finally:
             s.close()
@@ -266,7 +277,8 @@ def make_handler(app: WebApp):
                 if len(parts) == 5 and parts[:2] == ["api", "listings"] and parts[4] == "review":
                     body = self._body()
                     watch = app.watch({"watch": body.get("watch") or q.get("watch") or ""})
-                    row = app.set_review(watch, parts[2], parts[3], str(body.get("review", "")), body.get("note"))
+                    row = app.set_review(watch, parts[2], parts[3], str(body.get("review", "")), body.get("note"),
+                                         body.get("max_bid", "keep"))
                     return self._json(200, row)
                 if parts[:2] == ["api", "settings"]:
                     return self._json(200, app.settings_call(parts[2:], self._body()))
@@ -310,50 +322,85 @@ PAGE = r"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__TITLE__</title>
 <style>
-:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--fg:#e2e8f0;--muted:#94a3b8;--acc:#38bdf8;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--star:#facc15}
-@media (prefers-color-scheme: light){:root{--bg:#f1f5f9;--card:#fff;--line:#cbd5e1;--fg:#0f172a;--muted:#64748b}}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}
-header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:2}
-h1{font-size:18px;margin:0 8px 0 0}.stat{color:var(--muted)}.stat b{color:var(--fg)}
-button,select,input{font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 9px}
-button{cursor:pointer}button.primary{background:var(--acc);color:#0f172a;border-color:var(--acc);font-weight:600}button:disabled{opacity:.5;cursor:wait}
-nav.tabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px 18px 0}
-nav.tabs button{border-radius:8px 8px 0 0;border-bottom:none;padding:7px 14px;background:var(--card);color:var(--muted)}
-nav.tabs button.on{color:var(--fg);font-weight:600;box-shadow:inset 0 -3px 0 var(--acc)}nav.tabs button .n{color:var(--acc);margin-left:6px;font-weight:700}
-nav.tabs button .mute{margin-left:6px;font-size:11px;color:var(--muted)}
-.filters{display:flex;flex-wrap:wrap;gap:8px;padding:10px 18px;align-items:center}
-main{padding:0 18px 40px}table{width:100%;border-collapse:collapse;background:var(--card);border-radius:8px;overflow:hidden}
-th,td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em;cursor:pointer;white-space:nowrap}
-tr:hover td{background:rgba(148,163,184,.07)}td.price{font-weight:700;white-space:nowrap;font-size:15px}td.price small{display:block;color:var(--muted);font-weight:400;font-size:11px}
-.pill{display:inline-block;padding:1px 7px;border-radius:99px;font-size:11px;font-weight:600;margin:0 4px 2px 0;border:1px solid var(--line);color:var(--muted)}
-.pill.urgent{background:#7f1d1d;color:#fecaca;border-color:#991b1b}.pill.default{background:#1e3a8a;color:#bfdbfe;border-color:#1d4ed8}.pill.low{background:#334155;color:#cbd5e1}
-.pill.ignore,.pill.reject{color:var(--bad)}.pill.sold,.pill.pending,.pill.gone{color:var(--warn)}.pill.active{color:var(--ok)}.pill.susp{background:#78350f;color:#fde68a;border-color:#b45309}
-.pill.flag{color:var(--muted)}.pill.lbc{color:#fb923c}.pill.ebay{color:#a78bfa}
-a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}.title{font-weight:600}.sub{color:var(--muted);font-size:12px}
-.actions button{padding:3px 7px;font-size:12px;margin-right:3px}.starred td{background:rgba(250,204,21,.07)}.ignored td{opacity:.45}
-.note{width:100%;margin-top:4px;font-size:12px}.empty{padding:40px;text-align:center;color:var(--muted)}#msg{color:var(--warn)}
-details{font-size:12px;color:var(--muted)}details ul{margin:4px 0 0 16px;padding:0}
-#settings{display:none;grid-template-columns:220px minmax(0,1fr);gap:18px;padding:14px 18px 0}.setmode #settings{display:grid}
+:root{color-scheme:light dark;
+--bg:#0b1020;--bg2:#0f1629;--card:#141c31;--card2:#1a2440;--line:#26314f;--line2:#33406a;--fg:#e8ecf6;--muted:#8d98b5;--faint:#5d6886;
+--acc:#7c9cff;--acc2:#a78bfa;--acc-fg:#0b1020;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--star:#facc15;
+--r:14px;--r-sm:9px;--shadow:0 1px 0 rgba(255,255,255,.03) inset,0 8px 24px -12px rgba(0,0,0,.6);--ring:0 0 0 3px rgba(124,156,255,.35)}
+@media (prefers-color-scheme: light){:root{--bg:#f4f6fb;--bg2:#eef1f8;--card:#ffffff;--card2:#f7f8fc;--line:#e3e7f0;--line2:#d3d9e6;--fg:#141a2e;--muted:#5f6b85;--faint:#97a1b8;
+--acc:#4f6bed;--acc2:#7c3aed;--acc-fg:#fff;--shadow:0 1px 2px rgba(20,26,46,.06),0 8px 24px -16px rgba(20,26,46,.25);--ring:0 0 0 3px rgba(79,107,237,.25)}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;font-feature-settings:"tnum" 1,"cv11" 1;background:radial-gradient(1200px 500px at 10% -10%,rgba(124,156,255,.10),transparent 60%),radial-gradient(900px 400px at 100% 0,rgba(167,139,250,.08),transparent 60%),var(--bg);background-attachment:fixed;color:var(--fg);-webkit-font-smoothing:antialiased}
+::selection{background:rgba(124,156,255,.35)}
+header{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:12px 22px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--card) 78%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);position:sticky;top:0;z-index:5}
+h1{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:0 10px 0 0;display:flex;align-items:center;gap:9px}
+h1::before{content:"";width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,var(--acc),var(--acc2));box-shadow:0 4px 14px -4px var(--acc)}
+.stat{color:var(--muted);font-size:12.5px;background:var(--card2);border:1px solid var(--line);border-radius:99px;padding:3px 11px}.stat b{color:var(--fg);font-weight:650;margin-left:3px}.stat:empty{display:none}
+button,select,input{font:inherit;background:var(--card);color:var(--fg);border:1px solid var(--line2);border-radius:var(--r-sm);padding:6px 11px;transition:border-color .15s,box-shadow .15s,background .15s}
+button:hover,select:hover,input:hover{border-color:var(--acc)}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:none;box-shadow:var(--ring);border-color:var(--acc)}
+button{cursor:pointer;font-weight:550}button.primary{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;border-color:transparent;box-shadow:0 6px 18px -8px var(--acc)}button.primary:hover{filter:brightness(1.08)}
+button:disabled{opacity:.5;cursor:wait}#scan{margin-left:auto}
+nav.tabs{display:flex;flex-wrap:wrap;gap:6px;padding:14px 22px 0}
+nav.tabs button{border-radius:99px;padding:6px 14px;background:transparent;border-color:var(--line);color:var(--muted);font-weight:550}
+nav.tabs button:hover{color:var(--fg);background:var(--card)}
+nav.tabs button.on{color:var(--fg);background:var(--card);border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+nav.tabs button .n{display:inline-block;min-width:22px;margin-left:7px;padding:0 7px;border-radius:99px;background:rgba(124,156,255,.16);color:var(--acc);font-weight:700;font-size:12px}
+nav.tabs button .mute{margin-left:6px;font-size:11px;color:var(--faint)}
+.filters{display:flex;flex-wrap:wrap;gap:8px;padding:12px 22px;align-items:center}.filters label{color:var(--muted);display:inline-flex;gap:6px;align-items:center}
+#f-q{flex:1 1 240px;max-width:380px;padding-left:32px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238d98b5' stroke-width='2' viewBox='0 0 24 24'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 10px 50%}
+main{padding:0 22px 48px}
+table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;box-shadow:var(--shadow)}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}tbody tr:last-child td{border-bottom:none}
+th{background:var(--card2);color:var(--muted);font-weight:650;font-size:11px;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;white-space:nowrap;user-select:none}th:hover{color:var(--fg)}
+tbody tr{transition:background .12s}tbody tr:hover td{background:rgba(124,156,255,.05)}
+td.price{font-weight:750;white-space:nowrap;font-size:16px;letter-spacing:-.01em}td.price small{display:block;color:var(--muted);font-weight:450;font-size:11.5px;letter-spacing:0;margin-top:2px}
+.pill{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:99px;font-size:11px;font-weight:650;margin:0 4px 3px 0;border:1px solid var(--line);color:var(--muted);background:var(--card2);line-height:18px}
+.pill.urgent{background:rgba(248,113,113,.14);color:var(--bad);border-color:rgba(248,113,113,.35)}
+.pill.default{background:rgba(124,156,255,.14);color:var(--acc);border-color:rgba(124,156,255,.35)}
+.pill.low,.pill.min{background:var(--card2);color:var(--muted)}
+.pill.ignore,.pill.reject{color:var(--bad);background:transparent;border-style:dashed}
+.pill.sold,.pill.pending,.pill.gone{color:var(--warn);background:rgba(251,191,36,.10);border-color:rgba(251,191,36,.3)}
+.pill.active{color:var(--ok);background:rgba(52,211,153,.10);border-color:rgba(52,211,153,.3)}.pill.active::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.susp{background:rgba(251,191,36,.14);color:var(--warn);border-color:rgba(251,191,36,.4)}
+.pill.flag{color:var(--muted)}.pill.lbc{color:#fb923c}.pill.ebay{color:#a78bfa}.pill.vinted{color:#2dd4bf}.pill.hfr{color:#60a5fa}.pill.ie{color:#f472b6}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:3px}
+.title{font-weight:620;color:var(--fg)}.title:hover{color:var(--acc)}.sub{color:var(--muted);font-size:12px}
+.actions{min-width:180px;width:190px}.actions button{padding:4px 8px;font-size:13px;margin-right:2px;border-radius:8px;background:transparent;border-color:var(--line)}
+.actions button[data-r="starred"]:hover,.starred .actions button[data-r="starred"]{color:var(--star);border-color:var(--star)}
+.actions button[data-r="ignored"]:hover{color:var(--bad);border-color:var(--bad)}.actions button[data-r="seen"]:hover{color:var(--ok);border-color:var(--ok)}
+.starred td{background:rgba(250,204,21,.06)}.starred td:first-child{box-shadow:inset 3px 0 0 var(--star)}.ignored td{opacity:.42}
+.note{width:100%;margin-top:6px;font-size:12px;padding:4px 8px}
+.empty{padding:56px;text-align:center;color:var(--muted);background:var(--card);border:1px dashed var(--line2);border-radius:var(--r);margin-top:12px}#msg{color:var(--warn);font-size:12.5px}
+details{font-size:12px;color:var(--muted)}details summary{cursor:pointer}details ul{margin:4px 0 0 16px;padding:0}
+#count{margin-left:4px}
+#settings{display:none;grid-template-columns:240px minmax(0,1fr);gap:20px;padding:16px 22px 0}.setmode #settings{display:grid}
 .setmode .filters,.setmode main,.setmode header .stat{display:none}nav.tabs button.gear{margin-left:auto}
-#st-list{display:flex;flex-direction:column;gap:4px;position:sticky;top:76px;align-self:start}
-#st-list button{text-align:left;background:var(--card);display:flex;flex-direction:column;gap:1px;color:var(--muted)}#st-list button.on{box-shadow:inset 3px 0 0 var(--acc);color:var(--fg);font-weight:600}
+#st-list{display:flex;flex-direction:column;gap:4px;position:sticky;top:80px;align-self:start;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:8px;box-shadow:var(--shadow)}
+#st-list button{text-align:left;background:transparent;border-color:transparent;display:flex;flex-direction:column;gap:1px;color:var(--muted);border-radius:var(--r-sm)}
+#st-list button:hover{background:var(--card2)}#st-list button.on{background:rgba(124,156,255,.12);color:var(--fg);font-weight:650}
 #st-list .sub{font-weight:400}#st-list .pill{align-self:flex-start;margin-top:2px}
-fieldset{border:1px solid var(--line);border-radius:8px;background:var(--card);margin:0 0 14px;padding:10px 14px 14px;min-width:0}legend{font-weight:600;padding:0 6px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px 14px}
-.fld{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}.fld input:not([type=checkbox]),.fld select,.fld textarea{width:100%;color:var(--fg);font-size:14px}.fld small{font-size:11px}
-.fld input[type=checkbox]{width:18px;height:18px;margin:6px 0}
-.hint{color:var(--muted);font-size:12px;margin:2px 0 8px}code{font:12px ui-monospace,Consolas,monospace}
-textarea{font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 9px;width:100%;resize:vertical}
-textarea.code{font:12.5px/1.45 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto;tab-size:2}
-table.mini{width:auto;max-width:100%;margin-bottom:6px;background:transparent}table.mini td,table.mini th{padding:3px 6px;border:none;cursor:default}table.mini tr:hover td{background:none}
-.st-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px}.st-head h2{margin:0;font-size:17px}.grow{flex:1}
-.st-bar{position:sticky;bottom:0;display:flex;gap:8px;flex-wrap:wrap;padding:10px 0 14px;background:var(--bg);border-top:1px solid var(--line);z-index:1}
-button.danger{color:var(--bad);border-color:var(--bad)}
-#st-msg{white-space:pre-wrap;margin-bottom:10px;padding:8px 12px;border-radius:8px}#st-msg.ok{background:rgba(74,222,128,.12);color:var(--ok)}#st-msg.err{background:rgba(248,113,113,.12);color:var(--bad)}#st-msg:empty{display:none}
-.banner{background:rgba(251,191,36,.12);color:var(--warn);padding:8px 12px;border-radius:8px;margin-bottom:12px}.err{color:var(--bad);white-space:pre-wrap}
-.result{display:flex;flex-direction:column;gap:6px;margin-top:10px;padding:10px;border:1px dashed var(--line);border-radius:8px}
-label.inline{display:inline-flex;gap:6px;align-items:center;margin-bottom:6px}legend label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
-@media (max-width:760px){#settings{grid-template-columns:1fr}#st-list{position:static;flex-direction:row;flex-wrap:wrap}}
+fieldset{border:1px solid var(--line);border-radius:var(--r);background:var(--card);margin:0 0 16px;padding:12px 16px 16px;min-width:0;box-shadow:var(--shadow)}legend{font-weight:650;padding:0 6px;font-size:13.5px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px 16px}
+.fld{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:550}.fld input:not([type=checkbox]),.fld select,.fld textarea{width:100%;color:var(--fg);font-size:14px;font-weight:400}.fld small{font-size:11px;font-weight:400;color:var(--faint)}
+input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px}.fld input[type=checkbox]{width:18px;height:18px;margin:6px 0}
+.hint{color:var(--muted);font-size:12px;margin:2px 0 10px}code{font:12px ui-monospace,"Cascadia Code",Consolas,monospace;background:var(--card2);border:1px solid var(--line);border-radius:5px;padding:0 4px}
+textarea{font:inherit;background:var(--card);color:var(--fg);border:1px solid var(--line2);border-radius:var(--r-sm);padding:7px 10px;width:100%;resize:vertical}
+textarea.code{font:12.5px/1.5 ui-monospace,"Cascadia Code",Consolas,monospace;white-space:pre;overflow:auto;tab-size:2;background:var(--bg2)}
+table.mini{width:auto;max-width:100%;margin-bottom:8px;background:transparent;border:none;box-shadow:none}table.mini td,table.mini th{padding:3px 6px;border:none;cursor:default;position:static;background:none}table.mini tr:hover td{background:none}
+.st-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}.st-head h2{margin:0;font-size:19px;letter-spacing:-.01em}.grow{flex:1}
+.st-bar{position:sticky;bottom:0;display:flex;gap:8px;flex-wrap:wrap;padding:12px 0 16px;background:linear-gradient(transparent,var(--bg) 35%);z-index:1}
+button.danger{color:var(--bad);border-color:rgba(248,113,113,.5)}button.danger:hover{background:rgba(248,113,113,.1)}
+#st-msg{white-space:pre-wrap;margin-bottom:12px;padding:10px 14px;border-radius:var(--r-sm)}#st-msg.ok{background:rgba(52,211,153,.12);color:var(--ok)}#st-msg.err{background:rgba(248,113,113,.12);color:var(--bad)}#st-msg:empty{display:none}
+.banner{background:rgba(251,191,36,.12);color:var(--warn);padding:10px 14px;border-radius:var(--r-sm);margin-bottom:12px}.err{color:var(--bad);white-space:pre-wrap}
+.result{display:flex;flex-direction:column;gap:6px;margin-top:10px;padding:12px;border:1px dashed var(--line2);border-radius:var(--r-sm)}
+label.inline{display:inline-flex;gap:7px;align-items:center;margin-bottom:8px}legend label{display:inline-flex;gap:7px;align-items:center;cursor:pointer}
+.auc{display:block;font-size:11.5px;font-weight:450;color:var(--muted);letter-spacing:0;margin-top:1px}.auc b{color:var(--fg);font-weight:650}
+.soon{color:var(--bad);font-weight:700}.maxbid{width:100px;margin-top:6px;font-size:12px;padding:4px 8px}
+@media (max-width:900px){
+ header{padding:10px 14px;position:static}nav.tabs,.filters{padding-left:14px;padding-right:14px}main{padding:0 14px 40px}#scan{margin-left:0}
+ table,thead,tbody,tr,td{display:block;width:100%}thead{display:none}table{background:transparent;border:none;box-shadow:none}
+ tbody tr{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-bottom:10px;padding:6px 4px;box-shadow:var(--shadow)}
+ td{border:none;padding:5px 12px}td.price{font-size:18px}.starred td:first-child{box-shadow:none}.starred{border-color:var(--star)!important}
+ #settings{grid-template-columns:1fr;padding:12px 14px 0}#st-list{position:static;flex-direction:row;flex-wrap:wrap}}
 </style></head><body>
 <header><h1>__TITLE__</h1>
 <span class="stat">Actives retenues <b id="s-kept">–</b></span><span class="stat">Nouvelles aujourd'hui <b id="s-new">–</b></span>
@@ -362,17 +409,17 @@ label.inline{display:inline-flex;gap:6px;align-items:center;margin-bottom:6px}le
 <button id="scan" class="primary" title="Lance un scan de toutes les veilles maintenant">Scanner maintenant</button><span id="msg"></span></header>
 <nav class="tabs" id="tabs"></nav>
 <div class="filters">
-<select id="f-status"><option value="active">Actives</option><option value="pending">Achat en cours</option><option value="sold">Vendues</option><option value="gone">Disparues</option><option value="">Tous statuts</option></select>
+<select id="f-status"><option value="active">Actives</option><option value="pending">Achat en cours</option><option value="sold">Vendues / adjugées</option><option value="gone">Disparues</option><option value="">Tous statuts</option></select>
 <select id="f-keep"><option value="1">Retenues par le filtre</option><option value="0">Rejetées / ignorées</option><option value="">Toutes</option></select>
-<select id="f-source"><option value="">Toutes sources</option><option value="lbc">leboncoin</option><option value="ebay">eBay</option><option value="vinted">Vinted</option><option value="hfr">HFR</option></select>
-<select id="f-review"><option value="">Toute revue</option><option value="none">Non revues</option><option value="starred">Favoris</option><option value="seen">Vues</option><option value="ignored">Ignorées</option></select>
+<select id="f-source"><option value="">Toutes sources</option><option value="lbc">leboncoin</option><option value="ebay">eBay</option><option value="vinted">Vinted</option><option value="hfr">HFR</option><option value="ie">Interenchères</option></select>
+<select id="f-review"><option value="not_ignored">Sauf ignorées</option><option value="none">Non revues</option><option value="starred">Favoris</option><option value="seen">Vues</option><option value="ignored">Ignorées</option></select>
 <label><input type="checkbox" id="f-susp" checked> suspectes</label>
 <input id="f-q" placeholder="Recherche titre / modèle / vendeur / ville" size="36">
 <select id="f-limit" title="Nombre maximal de lignes"><option value="500">500 lignes</option><option value="2000">2000 lignes</option><option value="100000">Tout</option></select>
 <button id="refresh">Rafraîchir</button><span class="sub" id="count"></span>
 </div>
 <main><table><thead><tr>
-<th data-k="unit_price">Prix / article</th><th data-k="model">Modèle</th><th>Annonce</th><th data-k="status">Statut</th><th data-k="seller">Vendeur</th><th data-k="location">Lieu</th><th data-k="posted_at">Publiée</th><th data-k="first_seen">Vue le</th><th>Revue</th>
+<th data-k="unit_price">Prix / article</th><th data-k="model">Modèle</th><th>Annonce</th><th data-k="status">Statut</th><th data-k="seller">Vendeur</th><th data-k="location">Lieu</th><th data-k="posted_at" title="Enchères : fin (en ligne) ou début de la vente (live)">Publiée / fin</th><th data-k="first_seen">Vue le</th><th>Revue</th>
 </tr></thead><tbody id="rows"></tbody></table><div id="empty" class="empty" hidden>Aucune annonce pour ces filtres.</div></main>
 <section id="settings"><nav id="st-list"></nav><div><div id="st-msg"></div><div id="st-edit"></div></div></section>
 <script>
@@ -384,20 +431,28 @@ const fmtDate=s=>s?new Date(s).toLocaleString('fr-FR',{day:'2-digit',month:'2-di
 async function watches(){WATCHES=await (await fetch('api/watches')).json();const h=decodeURIComponent(location.hash.slice(1));if(!WATCHES.some(w=>w.name===W))W=WATCHES.some(w=>w.name===h)?h:WATCHES[0].name;const cur=WATCHES.find(w=>w.name===W);UNIT=cur.unit_divisor;UNITL=cur.unit_label||'';ATTRL=cur.attr_labels||{};
 $('#tabs').innerHTML=WATCHES.map(w=>`<button data-w="${esc(w.name)}" class="${w.name===W&&!SETMODE?'on':''}" title="${esc(w.title)}">${esc(w.title)}<span class="n">${w.kept_active}</span>${w.notify_enabled?'':'<span class="mute">silencieuse</span>'}</button>`).join('')+`<button data-settings class="gear ${SETMODE?'on':''}" title="Réglages des veilles">⚙ Réglages</button>`;document.title=cur.title+' — '+'__TITLE__'}
 async function stats(){const s=await (await fetch('api/stats?watch='+encodeURIComponent(W))).json();$('#s-kept').textContent=s.kept_active;$('#s-new').textContent=s.new_today;$('#s-star').textContent=s.starred;$('#s-total').textContent=s.listings;$('#s-last').textContent=s.last_scan?fmtDate(s.last_scan):'jamais';$('#s-notify').textContent=s.notify_enabled?'':'veille silencieuse : pas de notification';$('#scan').disabled=s.scan_running;$('#msg').textContent=s.scan_running?'scan en cours…':'';if(s.scan_running)setTimeout(stats,5000);return s}
-async function load(){if(!W)await watches();const p=new URLSearchParams({watch:W,status:$('#f-status').value,keep:$('#f-keep').value,source:$('#f-source').value,review:$('#f-review').value,q:$('#f-q').value,suspicious:$('#f-susp').checked?'1':'0',limit:$('#f-limit').value});const resp=await fetch('api/listings?'+p);rows=await resp.json();TOTAL=parseInt(resp.headers.get('X-Total-Count')||rows.length,10);render();stats()}
-function render(){const k=sortK,d=sortD;rows.sort((a,b)=>{const x=a[k]??'',y=b[k]??'';return (x>y?1:x<y?-1:0)*d});const tb=$('#rows');tb.innerHTML=rows.map(r=>{const flags=J(r.flags),reasons=J(r.reasons),susp=J(r.suspicious);const model=(r.family||'')+(r.model?' '+r.model:'')||'Modèle inconnu';const src=({lbc:'leboncoin',ebay:'eBay',vinted:'Vinted',hfr:'HFR'})[r.source]||r.source;
+const KIND={online:'en ligne',live:'live',classic:'en salle'};
+const left=s=>{const m=(new Date(s)-Date.now())/60000;if(isNaN(m))return '';if(m<=0)return 'terminée';if(m<60)return Math.round(m)+' min';const h=Math.round(m/60);return h<48?h+' h':Math.round(h/24)+' j'};
+function aucCell(r,A){const res=A.result;const out=[`<span class="auc">${esc(KIND[A.kind]||A.kind)}${A.lot?' · lot '+esc(A.lot):''}</span>`];
+ if(res)out.push(`<span class="auc">${res.sold?'<b>adjugé '+eur(res.price)+'</b>':res.unknown?'résultat inconnu':'invendu'}</span>`);
+ else{if(A.current_bid)out.push(`<span class="auc">enchère <b>${eur(A.current_bid)}</b></span>`);else if(A.starting_price)out.push(`<span class="auc">mise à prix ${eur(A.starting_price)}</span>`);
+ if(A.estimate_min||A.estimate_max)out.push(`<span class="auc">estim. ${eur(A.estimate_min)} – ${eur(A.estimate_max)}</span>`)}
+ if(r.max_bid)out.push(`<span class="auc">ma max <b>${eur(r.max_bid)}</b>${A.current_bid&&A.current_bid>r.max_bid?' <span class="soon">dépassée</span>':''}</span>`);return out.join('')}
+function endCell(r,A){const e=r.ends_at||A.ends_at;if(!e)return '?';const l=left(e);const soon=(new Date(e)-Date.now())<36e5&&(new Date(e)>Date.now());return `${A.kind==='online'?'fin':'vente'} ${fmtDate(e)}<br><span class="${soon?'soon':''}">${A.result?'':l}</span>`}
+async function load(){if(!W)await watches();const p=new URLSearchParams({watch:W,status:$('#f-status').value,keep:$('#f-keep').value,source:$('#f-source').value,review:$('#f-review').value,q:$('#f-q').value,suspicious:$('#f-susp').checked?'1':'0',limit:$('#f-limit').value});const resp=await fetch('api/listings?'+p);rows=await resp.json();rows.forEach(r=>{r.A=r.auction?(()=>{try{return JSON.parse(r.auction)}catch(e){return null}})():null;if(r.A&&!r.posted_at)r.posted_at=r.ends_at});TOTAL=parseInt(resp.headers.get('X-Total-Count')||rows.length,10);render();stats()}
+function render(){const k=sortK,d=sortD;rows.sort((a,b)=>{const x=a[k]??'',y=b[k]??'';return (x>y?1:x<y?-1:0)*d});const tb=$('#rows');tb.innerHTML=rows.map(r=>{const flags=J(r.flags),reasons=J(r.reasons),susp=J(r.suspicious);const model=(r.family||'')+(r.model?' '+r.model:'')||'Modèle inconnu';const src=({lbc:'leboncoin',ebay:'eBay',vinted:'Vinted',hfr:'HFR',ie:'Interenchères'})[r.source]||r.source;const A=r.A;
 const qty=r.quantity>1?` ×${r.quantity}`:'';const perTb=(UNIT&&r.unit_price!=null)?(r.unit_price/UNIT).toFixed(1).replace('.',',')+' '+UNITL:'';const attrs=(()=>{try{return JSON.parse(r.attrs||'{}')}catch(e){return {}}})();const attrPills=Object.entries(ATTRL).filter(([k])=>attrs[k]!=null&&attrs[k]!==''&&!(Array.isArray(attrs[k])&&!attrs[k].length)).map(([k,l])=>`<span class="pill flag" title="${esc(l)}">${esc(l.replace(/ \(.*\)/,''))} ${esc(Array.isArray(attrs[k])?attrs[k].join('/'):attrs[k])}</span>`).join('');
 return `<tr class="${r.review||''}" data-id="${esc(r.listing_id)}" data-src="${esc(r.source)}">
-<td class="price">${eur(r.unit_price)}${qty}<small>${perTb}${perTb?'<br>':''}${eur(r.price)} + port ${r.shipping==null?'?':eur(r.shipping)}${r.fees?' + '+eur(r.fees):''}</small></td>
+<td class="price">${eur(r.unit_price)}${qty}<small>${perTb}${perTb?'<br>':''}${eur(r.price)} + port ${r.shipping==null?'?':eur(r.shipping)}${r.fees?' + '+eur(r.fees):''}</small>${A?aucCell(r,A):''}</td>
 <td><div>${esc(model)}</div><span class="pill ${esc(r.tier)}">${esc(r.tier)}</span>${flags.map(f=>`<span class="pill flag">${esc(f)}</span>`).join('')}${reasons.map(f=>`<span class="pill reject">${esc(f)}</span>`).join('')}${susp.map(f=>`<span class="pill susp" title="${esc(f)}">suspect</span>`).join('')}${attrPills}</td>
 <td><a class="title" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a><div class="sub"><span class="pill ${esc(r.source)}">${esc(src)}</span>${esc(r.condition||'')}${r.delivery===1?' · livraison':r.delivery===0?' · pas de livraison':''}</div>${susp.length?`<details><summary>${susp.length} signal(s) suspect(s)</summary><ul>${susp.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></details>`:''}</td>
 <td><span class="pill ${esc(r.status)}">${esc(r.status)}</span>${r.notify_count?`<div class="sub">notifié ×${r.notify_count}</div>`:''}</td>
 <td>${esc(r.seller||'?')}<div class="sub">${r.seller_rating!=null?r.seller_rating+' %':''}${r.seller_reviews!=null?' · '+r.seller_reviews+' avis':''}</div></td>
-<td>${esc(r.location||'')}</td><td class="sub">${r.posted_at?fmtDate(r.posted_at.replace(' ','T')):'?'}</td><td class="sub">${fmtDate(r.first_seen)}<br>maj ${fmtDate(r.last_seen)}</td>
-<td class="actions"><button data-r="starred" title="Favori">★</button><button data-r="seen" title="Vue">✓</button><button data-r="ignored" title="Ignorer : plus de notification ni de digest">✕</button><button data-r="" title="Réinitialiser">↺</button><input class="note" placeholder="note" value="${esc(r.note||'')}"></td></tr>`}).join('');$('#empty').hidden=rows.length>0;$('#count').textContent=(TOTAL>rows.length?rows.length+' affichées sur '+TOTAL+' — augmenter la limite pour tout voir':rows.length+' annonce(s)')}
+<td>${esc(r.location||'')}</td><td class="sub">${A?endCell(r,A):r.posted_at?fmtDate(r.posted_at.replace(' ','T')):'?'}</td><td class="sub">${fmtDate(r.first_seen)}<br>maj ${fmtDate(r.last_seen)}</td>
+<td class="actions"><button data-r="starred" title="Favori">★</button><button data-r="seen" title="Vue">✓</button><button data-r="ignored" title="Ignorer : plus de notification ni de digest">✕</button><button data-r="" title="Réinitialiser">↺</button><input class="note" placeholder="note" value="${esc(r.note||'')}">${A&&r.status==='active'?`<input class="maxbid" type="number" step="1" min="1" placeholder="ma max €" title="Mon enchère maximale (au marteau) : rappels avec elle, alerte si l'enchère en cours la dépasse. Suivre le lot = ★ ou une max." value="${r.max_bid??''}">`:''}</td></tr>`}).join('');$('#empty').hidden=rows.length>0;$('#count').textContent=(TOTAL>rows.length?rows.length+' affichées sur '+TOTAL+' — augmenter la limite pour tout voir':rows.length+' annonce(s)')}
 const reviewUrl=tr=>`api/listings/${encodeURIComponent(tr.dataset.src)}/${encodeURIComponent(tr.dataset.id)}/review?watch=${encodeURIComponent(W)}`;
 document.addEventListener('click',async e=>{if(e.target.closest('#tabs button[data-settings]')){if(!SETMODE)openSettings();return}const t=e.target.closest('#tabs button[data-w]');if(t){if(!leaveOk())return;closeSettings();W=t.dataset.w;location.hash=W;await watches();load();return}const b=e.target.closest('button[data-r]');if(!b)return;const tr=b.closest('tr');await fetch(reviewUrl(tr),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review:b.dataset.r,note:tr.querySelector('.note').value})});load()});
-document.addEventListener('change',async e=>{if(!e.target.classList.contains('note'))return;const tr=e.target.closest('tr');const row=rows.find(r=>r.listing_id===tr.dataset.id&&r.source===tr.dataset.src);await fetch(reviewUrl(tr),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review:row?.review||'',note:e.target.value})})});
+document.addEventListener('change',async e=>{if(e.target.classList.contains('maxbid')){const tr=e.target.closest('tr');const row=rows.find(r=>r.listing_id===tr.dataset.id&&r.source===tr.dataset.src);const r=await fetch(reviewUrl(tr),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review:row?.review||'',note:tr.querySelector('.note').value,max_bid:e.target.value||null})});if(!r.ok)alert((await r.json()).error||'erreur');load();return}if(!e.target.classList.contains('note'))return;const tr=e.target.closest('tr');const row=rows.find(r=>r.listing_id===tr.dataset.id&&r.source===tr.dataset.src);await fetch(reviewUrl(tr),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review:row?.review||'',note:e.target.value})})});
 document.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{if(sortK===th.dataset.k)sortD=-sortD;else{sortK=th.dataset.k;sortD=1}render()});
 ['#f-status','#f-keep','#f-source','#f-review','#f-susp','#f-limit'].forEach(s=>$(s).onchange=load);$('#f-q').oninput=()=>{clearTimeout(window._t);window._t=setTimeout(load,300)};$('#refresh').onclick=async()=>{await watches();load()};
 $('#scan').onclick=async()=>{$('#scan').disabled=true;const r=await fetch('api/scan',{method:'POST'});$('#msg').textContent=r.status===202?'scan lancé…':r.status===409?'un scan est déjà en cours':'scan indisponible';setTimeout(stats,3000);setTimeout(async()=>{await watches();load()},60000)};
@@ -405,7 +460,7 @@ window.addEventListener('hashchange',async()=>{const h=decodeURIComponent(locati
 window.addEventListener('beforeunload',e=>{if(SETMODE&&DIRTY){e.preventDefault();e.returnValue=''}});
 // ------------------------------------------------------------------ settings
 let SNAP=null,SEL='_global',DIRTY=false,YAMLMODE=false,PTEXT={},CURTYPE='keywords';
-const DEF={schedule:{run_on_start:true,jitter_minutes:10,digest_time:'08:00',digest_send_if_empty:false},notify:{enabled:true,price_drop_pct:5,suspicious:'separate',require_delivery:false,max_age_days:0},market:{history_days:30,min_samples:4},scam:{below_median_ratio:0.55,zero_feedback_below_market:true,max_shipping_eur:40,max_shipping_ratio:0.5}};
+const DEF={schedule:{run_on_start:true,jitter_minutes:10,digest_time:'08:00',digest_send_if_empty:false},notify:{enabled:true,price_drop_pct:5,suspicious:'separate',require_delivery:false,max_age_days:0,first_scan_max:10},market:{history_days:30,min_samples:4},scam:{below_median_ratio:0.55,zero_feedback_below_market:true,max_shipping_eur:40,max_shipping_ratio:0.5}};
 const TEMPLATES={keywords:`# Mots-clés en minuscules et sans accents : le titre et la description sont normalisés ainsi.
 require_any: []            # au moins un présent, sinon rejet « no_match »
 reject: ["pour pieces", "hs", "ne fonctionne pas", "en panne", "for parts"]
@@ -452,12 +507,12 @@ const thrTable=list=>`<table class="mini"><thead><tr><th>Prix rendu max (€)</t
 function formData(root){const o={};root.querySelectorAll('[name]').forEach(el=>{const path=el.name.split('.');let c=o;path.slice(0,-1).forEach(p=>c=c[p]=c[p]||{});c[path[path.length-1]]=el.type==='checkbox'?el.checked:el.value});return o}
 function tableRows(root,kind){return [...root.querySelectorAll(`tr[data-row="${kind}"]`)].map(tr=>{const o={};tr.querySelectorAll('[data-k]').forEach(el=>o[el.dataset.k]=el.value);return o})}
 function collectWatch(){const f=$('#st-form'),d=formData(f);return {title:d.title,enabled:d.enabled,notify:d.notify||{},market:d.market||{},scam:d.scam||{},thresholds:tableRows(f,'thr'),
- leboncoin:d.use_lbc?{enabled:d.lbc.enabled,searches:tableRows(f,'lbc')}:null,ebay:d.use_ebay?d.ebay:null,vinted:d.use_vinted?d.vinted:null,hfr:d.use_hfr?d.hfr:null,profile_type:d.profile_type,profile_yaml:$('#st-profile').value}}
+ leboncoin:d.use_lbc?{enabled:d.lbc.enabled,searches:tableRows(f,'lbc')}:null,ebay:d.use_ebay?d.ebay:null,vinted:d.use_vinted?d.vinted:null,hfr:d.use_hfr?d.hfr:null,interencheres:d.use_ie?d.ie:null,profile_type:d.profile_type,profile_yaml:$('#st-profile').value}}
 const payload=()=>YAMLMODE?{yaml:$('#st-yaml').value}:{form:collectWatch()};
-const newWatch=()=>({name:'',title:'',enabled:true,notify:{enabled:false},market:{},scam:{},thresholds:SNAP.thresholds.length?[]:[{max_delivered:'',priority:'default',tags:[]}],leboncoin:{enabled:true,searches:[{}]},ebay:null,vinted:null,hfr:null,profile_type:'keywords',profile_yaml:'',yaml:''});
+const newWatch=()=>({name:'',title:'',enabled:true,notify:{enabled:false},market:{},scam:{},thresholds:SNAP.thresholds.length?[]:[{max_delivered:'',priority:'default',tags:[]}],leboncoin:{enabled:true,searches:[{}]},ebay:null,vinted:null,hfr:null,interencheres:null,profile_type:'keywords',profile_yaml:'',yaml:''});
 function renderEditor(){const ed=$('#st-edit');if(SEL==='_global'){ed.innerHTML=renderGlobal();return}const isNew=SEL==='_new';const w=isNew?newWatch():SNAP.watches.find(x=>x.name===SEL);
  if(!w){SEL='_global';return renderEditor()}if(isNew)YAMLMODE=false;CURTYPE=w.profile_type;PTEXT={[CURTYPE]:w.profile_yaml||TEMPLATES[CURTYPE]||''};ed.innerHTML=renderWatch(w,isNew)}
-function renderWatch(w,isNew){const G=SNAP.global,inh=(sec,k)=>(G[sec]||{})[k]??DEF[sec][k];const n=w.notify||{},m=w.market||{},s=w.scam||{},lbc=w.leboncoin,eb=w.ebay,vi=w.vinted,hf=w.hfr;
+function renderWatch(w,isNew){const G=SNAP.global,inh=(sec,k)=>(G[sec]||{})[k]??DEF[sec][k];const n=w.notify||{},m=w.market||{},s=w.scam||{},lbc=w.leboncoin,eb=w.ebay,vi=w.vinted,hf=w.hfr,ie=w.interencheres;
  return `<form id="st-form" autocomplete="off"><div class="st-head"><h2>${isNew?'Nouvelle veille':esc(w.title)}</h2>${isNew?'':`<span class="sub">clé <code>${esc(w.name)}</code> · ${w.enabled?'active':'désactivée'}</span>`}<span class="grow"></span>${isNew?'':`<button type="button" id="st-yamlmode">${YAMLMODE?'Revenir au formulaire':'Éditer en YAML'}</button>`}</div>
 <div ${YAMLMODE?'hidden':''}>
 <fieldset><legend>Veille</legend><div class="grid">
@@ -509,6 +564,13 @@ ${fld('Prix max (€)',num('vinted.price_max',vi&&vi.price_max,'aucun'))}
 ${fld('Requêtes (une par ligne)',`<textarea name="hfr.queries" rows="4">${esc(((hf&&hf.queries)||[]).join('\n'))}</textarea>`)}
 ${fld('Sous-forums (un par ligne)',`<textarea name="hfr.subcats" rows="3" placeholder="Hardware">${esc(((hf&&hf.subcats)||[]).join('\n'))}</textarea>`,'nom dans l\'URL : Hardware, pc-portables, Photo-Audio-Video…')}
 </div></div></fieldset>
+<fieldset><legend><label><input type="checkbox" name="use_ie" ${ie?'checked':''}> Interenchères (enchères)</label></legend><div class="src" ${ie?'':'hidden'}>
+<label class="inline"><input type="checkbox" name="ie.enabled" ${!ie||ie.enabled?'checked':''}> requêtes actives</label>
+<p class="hint">Lots à venir des commissaires-priseurs (ventes en ligne chronométrées, live et en salle), via l'API de recherche du site. Prix = la plus haute de l'enchère en cours, de la mise à prix et de l'estimation basse, + frais acheteur (%) + port estimé si le lot est expédiable. Suivre un lot (★ ou « ma max ») active les rappels avant la fin, l'alerte de dépassement et le résultat, même sur une veille silencieuse.</p><div class="grid">
+${fld('Requêtes (une par ligne)',`<textarea name="ie.queries" rows="4">${esc(((ie&&ie.queries)||[]).join('\n'))}</textarea>`)}
+${fld('Prix max (€, au marteau)',num('ie.price_max',ie&&ie.price_max,'aucun'),'lots dont le prix de référence dépasse : écartés')}
+${fld('Expédiables seulement',`<input type="checkbox" name="ie.shipping_only" ${ie&&ie.shipping_only?'checked':''}>`,'sinon les lots à retirer sur place sont gardés (livraison : non)')}
+</div></div></fieldset>
 <fieldset><legend>Profil (classification)</legend><div class="grid">${fld('Type',`<select name="profile_type">${SNAP.profile_types.map(t=>`<option ${t===w.profile_type?'selected':''}>${t}</option>`).join('')}</select>`)}</div>
 <p class="hint" id="st-phelp">${PHELP[w.profile_type]||''}</p><textarea id="st-profile" class="code" rows="18" spellcheck="false">${esc(PTEXT[CURTYPE])}</textarea></fieldset>
 </div>
@@ -536,6 +598,7 @@ ${fld('Re-notifier après une baisse de (%)',num('notify.price_drop_pct',n.price
 ${fld('Annonces suspectes',suspSel('notify.suspicious',n.suspicious,d('notify','suspicious'),'défaut'))}
 ${fld('Livraison obligatoire',triSel('notify.require_delivery',n.require_delivery,d('notify','require_delivery'),'défaut'))}
 ${fld('Âge max des annonces (jours)',num('notify.max_age_days',n.max_age_days,d('notify','max_age_days')),'0 = pas de limite')}
+${fld('1re analyse : récapitulatif au-delà de',num('notify.first_scan_max',n.first_scan_max,d('notify','first_scan_max')),'annonces par source, au lieu d’une notification chacune ; 0 = pas de récapitulatif')}
 </div></fieldset>
 <fieldset><legend>Paliers par défaut</legend><p class="hint">Pour les veilles qui n'ont pas les leurs.</p>${thrTable(SNAP.thresholds)}</fieldset>
 <fieldset><legend>Marché et anti-arnaque : défauts</legend><div class="grid">
@@ -579,7 +642,7 @@ S.addEventListener('click',async e=>{const t=e.target;const sel=t.closest('[data
  catch(err){flash(err.message,true)}});
 S.addEventListener('input',e=>{const t=e.target;if(t.closest('.test'))return;if(t.closest('form'))DIRTY=true;const tr=t.closest('tr[data-row="lbc"]');if(tr)tr.querySelector('a').href=lbcUrl(tr.querySelector('[data-k=category]').value.trim(),tr.querySelector('[data-k=slug]').value.trim())});
 S.addEventListener('change',e=>{const t=e.target;if(t.closest('.test'))return;if(t.closest('form'))DIRTY=true;
- if(['use_lbc','use_ebay','use_vinted','use_hfr'].includes(t.name))t.closest('fieldset').querySelector('.src').hidden=!t.checked;
+ if(['use_lbc','use_ebay','use_vinted','use_hfr','use_ie'].includes(t.name))t.closest('fieldset').querySelector('.src').hidden=!t.checked;
  if(t.name==='profile_type'){const ta=$('#st-profile');PTEXT[CURTYPE]=ta.value;CURTYPE=t.value;ta.value=PTEXT[CURTYPE]??TEMPLATES[CURTYPE]??'';$('#st-phelp').innerHTML=PHELP[CURTYPE]||''}});
 S.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'&&e.target.closest('.test')){e.preventDefault();runTest()}});
 S.addEventListener('submit',e=>{e.preventDefault();if(e.target.id==='st-global')saveGlobal();else saveWatch()});

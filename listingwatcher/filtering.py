@@ -82,9 +82,14 @@ class Filter:
                 tags = list(th.get("tags", []) or [])
                 break
 
+        if listing.auction:
+            notes.extend(self.auction_notes(listing, qty))
         if tier == "ignore":
             return Decision(False, "ignore", "none", unit, per_unit, [], notes)
-        if self.min_unit_price and unit < self.min_unit_price:
+        # an auction's price says nothing yet (liquidation sales start GPUs at 5 €): the floor only warns
+        if listing.auction and self.min_unit_price and unit < self.min_unit_price:
+            notes.append(f"prix de départ symbolique (sous {self.min_unit_price:.0f} €) : vérifier que le lot est bien l'article")
+        elif self.min_unit_price and unit < self.min_unit_price:
             notes.append(f"sous le prix plancher ({self.min_unit_price:.0f} €) : accessoire ou annonce factice")
             return Decision(False, "ignore", "none", unit, per_unit, [], notes)
         age = listing_age_days(listing.posted_at)
@@ -111,8 +116,38 @@ class Filter:
         if "multi_capacity" in info.flags:
             notes.append("plusieurs capacités citées")
 
-        suspicious = self._suspicious(listing, info, unit)
+        # auction houses are regulated and the price only goes up: the marketplace scam heuristics do not apply
+        suspicious = [] if listing.auction else self._suspicious(listing, info, unit)
         return Decision(True, tier, priority, unit, per_unit, suspicious, notes, tags)
+
+    # ------------------------------------------------------------------ auctions
+    def bid_limits(self, auction: dict[str, Any], shipping: Optional[float], qty: int = 1) -> list[tuple[str, float, float]]:
+        """[(tier, delivered cap, highest hammer price)] for the tiers that notify (urgent, high, default)."""
+        from .fetchers.interencheres import max_hammer
+        out = []
+        for th in self.thresholds:
+            prio = str(th.get("priority", "default"))
+            if prio in ("low", "min"):
+                continue
+            cap = float(th["max_delivered"])
+            out.append((prio, cap, max_hammer(cap, auction, shipping, qty)))
+        return out
+
+    def auction_notes(self, listing: Listing, qty: int = 1) -> list[str]:
+        from .fetchers.interencheres import premium_rate
+        a = listing.auction
+        notes = []
+        lim = self.bid_limits(a, listing.shipping, qty)
+        if lim:
+            notes.append("enchère max : " + ", ".join(f"{h:.0f} € ({t} ≤ {c:.0f} € rendu)" for t, c, h in lim))
+        rate = premium_rate(a)
+        if rate:
+            notes.append(f"frais acheteur {rate * 100:.1f} % en sus")
+        if not a.get("has_shipping", True):
+            notes.append("retrait sur place uniquement")
+        if a.get("reserve"):
+            notes.append("prix de réserve")
+        return notes
 
     # ------------------------------------------------------------------ anti-scam
     def _suspicious(self, listing: Listing, info: ModelInfo, unit: float) -> list[str]:

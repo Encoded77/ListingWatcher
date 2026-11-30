@@ -64,6 +64,27 @@ def test_notify_once_then_price_drop_only(cfg):
     assert run_scan(ctx)["lbc"]["notified"] == 0
 
 
+def test_busy_first_scan_sends_one_summary_then_alerts_as_usual(cfg):
+    ctx, src = make_ctx(cfg)
+    src.listings = [L(str(i), 230.0 + i) for i in range(12)]
+    assert run_scan(ctx)["lbc"]["notified"] == 1
+    assert len(ctx.notifier.sent) == 1
+    summary = ctx.notifier.sent[0]
+    assert summary["title"] == "[LBC] Disques durs 8 To : 12 annonces déjà en ligne"
+    assert "de 238,89 € à 249,89 €" in summary["message"]
+    assert run_scan(ctx)["lbc"]["notified"] == 0                       # the summarized listings stay quiet
+    src.listings[0] = L("0", 215.0)                                    # ... until a drop ≥ 5 %
+    src.listings.append(L("new", 240.0))
+    assert run_scan(ctx)["lbc"]["notified"] == 2
+    assert [m["title"][:6] for m in ctx.notifier.sent[1:]] == ["↓ [LBC", "[LBC] "]
+
+
+def test_small_first_scan_alerts_one_by_one(cfg):
+    ctx, src = make_ctx(cfg)
+    src.listings = [L(str(i), 230.0) for i in range(10)]               # first_scan_max: 10
+    assert run_scan(ctx)["lbc"]["notified"] == 10
+
+
 def test_ignored_then_price_drop_into_range_notifies_as_new(cfg):
     ctx, src = make_ctx(cfg)
     src.listings = [L("9", 350.0)]

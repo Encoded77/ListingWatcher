@@ -1,0 +1,260 @@
+[
+ {
+  "id": 90034736,
+  "type": "voluntary",
+  "category": {
+   "id": 238,
+   "name": "",
+   "field": "pr",
+   "summary": "",
+   "description": ""
+  },
+  "has_shipping": true,
+  "online": {
+   "end_at": "2026-12-03T21:18:00+00:00"
+  },
+  "pricing": {
+   "estimates": {
+    "max": 14,
+    "min": 1
+   },
+   "reserve_price": null,
+   "starting_price": 1
+  },
+  "meta": {
+   "order_number": {
+    "primary": 277,
+    "secondary": ""
+   }
+  },
+  "states": {
+   "hidden": false,
+   "suppressed": false
+  },
+  "title_translations": {
+   "en-US": "PHIHONG - AC/DC mains adapter - PSAC12R-120 - 12V 1.",
+   "fr-FR": "PHIHONG - Adaptateur secteur AC DC - PSAC12R-120 - 12V 1."
+  },
+  "description_translations": {
+   "en-US": "PHIHONG - AC/DC mains adapter - PSAC12R-120 - 12V 1.0A 12W - DC jack connector - Interchangeable plug - This bundle delivered to your door anywhere in mainland France from €11.99 - VAT recoverable - Shipping costs shared across all your winning lots\n\n\n\n\nPHIHONG PSAC12R-120 AC/DC Mains Adapter - 12V 1.0A 12W\n\nPhihong switching power supply providing a regulated output voltage of 12V DC at 1A (12W). Features a male DC jack connector with the centre pin as the positive terminal and an interchangeable mains plug system.\n\n\nTechnical specifications\n\n * Brand: PHIHONG\n * Model: PSAC12R-120\n * Customer reference: 46001802\n * Input: 100–240 V ~ 0.5 A, 50–60 Hz (24–34 VA)\n * Output: +12 V ⎓ 1.0 A (12 W)\n * Polarity: Centre positive (+)\n * Connector: Male tubular DC jack\n * Cable: 18AWG, VW-1, 300V (AWM E89980-C)\n * Energy efficiency: Level VI\n * Type: Power supply for interchangeable plug (Push system)\n * Certifications: CE, UKCA, cULus, CCC, KC, PSE, LPS, Class II\n\n\nSuggested uses\n\n * Powering modems, routers, set-top boxes or internet boxes\n * Replacement adapter for 12V LED strips or power strips\n * Powering computer peripherals, external hard drives or small electronic devices\n\n\nPractical information\n\n * Manufacturer: Phihong Technology Co., Ltd.\n * Interchangeable wall plug not included (modular base only)\n * For indoor use only\n\n\nSEO keywords\n\n * 12V power supply, mains adapter, Phihong charger, PSAC12R-120, switching power supply, 12V 1A DC transformer, 12W DC jack\n\nApproximate weight: 120 g\n\n\n\nOverseas delivery (Guadeloupe, Martinique, French Guiana, Réunion, Mayotte, overseas territories): delivery charges subject to quotation only; the rates shown apply only to mainland France and Europe. Please contact us before bidding.",
+   "fr-FR": "PHIHONG - Adaptateur secteur AC DC - PSAC12R-120 - 12V 1.0A 12W - Connecteur jack DC - Embase interchangeable - Ce lot chez vous partout en France métropolitaine à partir de 11,99 € - TVA récupérable - Frais de port mutualisés sur l'ensemble de vos lots gagnés\n\n\n\n\nAdaptateur Secteur AC/DC PHIHONG PSAC12R-120 - 12V 1.0A 12W\n\nBloc d'alimentation à découpage (switching power supply) de marque Phihong fournissant une tension de sortie régulée de 12V DC pour 1A (12W). Doté d'un connecteur jack DC mâle au centre positif et d'un système à embout secteur interchangeable.\n\n\nCaractéristiques techniques\n\n * Marque : PHIHONG\n * Modèle : PSAC12R-120\n * Référence client : 46001802\n * Entrée (Input) : 100-240V ~ 0.5A 50-60Hz (24-34VA)\n * Sortie (Output) : +12V ⎓ 1.0A (12W)\n * Polarité : Centre positif (+)\n * Connecteur : Jack DC tubulaire mâle\n * Câble : 18AWG, VW-1, 300V (AWM E89980-C)\n * Efficacité énergétique : Niveau VI\n * Type : Alimentation pour fiche interchangeable (système Push)\n * Certifications : CE, UKCA, cULus, CCC, KC, PSE, LPS, Classe II\n\n\nIdées d'utilisation\n\n * Alimentation de modems, routeurs, décodeurs ou box internet\n * Remplacement d'adaptateur pour bandes ou réglettes LED 12V\n * Alimentation de périphériques informatiques, disques durs externes ou petits appareils électroniques\n\n\nInformations pratiques\n\n * Fabricant : Phihong Technology Co., Ltd.\n * Embout mural interchangeable non inclus (base modulaire seule)\n * Usage intérieur uniquement\n\n\nMots-clés SEO\n\n * alimentation 12v, adaptateur secteur, chargeur phihong, psac12r-120, switching power supply, transformateur dc 12v 1a, jack dc 12w\n\nPoids indicatif : 120 g\n\n\n\nLivraison en outre-mer (Guadeloupe, Martinique, Guyane, Réunion, Mayotte, collectivités d'outre-mer) : frais d'expédition sur devis uniquement, les tarifs affichés ne s'appliquent qu'à la France métropolitaine et à l'Europe. Contactez-nous avant d'enchérir."
+  },
+  "source_lang": null,
+  "sale": {
+   "id": 694698,
+   "name_translations": {
+    "en-US": "WGAuction – Electrical, plumbing, sanitary and motorisation – Legrand, Schneider Electric, Somfy, Velux, Gardena – Shipping is MANDATORY for all items in this sale – As these are lightweight products, why not combine your lots into a single parcel?",
+    "fr-FR": "WGAuction - Électricité, plomberie, sanitaire et motorisation - Legrand, Schneider Electric, Somfy, Velux, Gardena - Expédition OBLIGATOIRE sur toute la vente - Produits légers profitez en pour regrouper vos lots dans un colis !"
+   },
+   "sites": {
+    "auction": {
+     "type": null,
+     "is_present": false
+    },
+    "interencheres": {
+     "type": "online",
+     "is_present": true
+    }
+   },
+   "options": {
+    "commission_rate": {
+     "judicial": null,
+     "voluntary": 24.6
+    }
+   },
+   "category": {
+    "id": 238,
+    "field": "pr"
+   },
+   "datetime": "2026-12-03T19:00:00+00:00",
+   "start_at": "2026-11-20T19:00:00+00:00",
+   "address": {
+    "city": "Loudun",
+    "postcode": "86200",
+    "country": "FR"
+   }
+  },
+  "organization": {
+   "names": {
+    "judicial": "",
+    "voluntary": "WGAuction"
+   }
+  }
+ },
+ {
+  "id": 90085382,
+  "type": "voluntary",
+  "category": {
+   "id": 238,
+   "name": "",
+   "field": "pr",
+   "summary": "",
+   "description": ""
+  },
+  "has_shipping": true,
+  "online": null,
+  "pricing": {
+   "estimates": {
+    "max": 90,
+    "min": 1
+   },
+   "starting_price": null,
+   "reserve_price": null
+  },
+  "meta": {
+   "order_number": {
+    "primary": 164,
+    "secondary": null
+   },
+   "live": {
+    "present": true
+   }
+  },
+  "states": {
+   "hidden": false,
+   "suppressed": false
+  },
+  "title_translations": {
+   "en-US": "Toshiba P300 1TB HDD",
+   "fr-FR": "Disque dur HDD Toshiba p300 1TB"
+  },
+  "description_translations": {
+   "en-US": "Toshiba P300 1TB HDD\n\nThe first photo is for illustrative purposes only and is not contractually binding. Completeness not guaranteed. Product sold as is, untested. Dispatch available via our partner GLS.",
+   "fr-FR": "Disque dur HDD Toshiba p300 1TB\n\nLa première photo est non contractuelle, à titre illustratif. Complétude non garantie. Produit vendu dans l'état, non testé. Expedition possible via notre partenaire GLS."
+  },
+  "source_lang": null,
+  "sale": {
+   "id": 694869,
+   "name_translations": {
+    "en-US": "EVERYTHING FOR 1 EURO – Clearance sale: household appliances, computers, hi-fi, video equipment, etc.",
+    "fr-FR": "TOUT A 1 EURO - Destockage Stock Electroménager, Informatique, Hifi, Video ...."
+   },
+   "sites": {
+    "auction": {
+     "type": null,
+     "is_present": false
+    },
+    "interencheres": {
+     "type": "live",
+     "is_present": true
+    }
+   },
+   "options": {
+    "billing_entity": null,
+    "commission_rate": {
+     "judicial": null,
+     "voluntary": 25
+    }
+   },
+   "category": {
+    "id": 238,
+    "field": "pr"
+   },
+   "datetime": "2026-11-24T18:30:00+00:00",
+   "start_at": "2026-11-24T18:30:00+00:00",
+   "address": {
+    "city": "Celles-sur-Belle",
+    "postcode": "79370",
+    "country": "FR"
+   }
+  },
+  "organization": {
+   "names": {
+    "judicial": "",
+    "voluntary": "Fenel Encheres"
+   }
+  }
+ },
+ {
+  "id": 89707876,
+  "type": "judicial",
+  "category": {
+   "id": 234,
+   "name": "",
+   "field": "pr",
+   "summary": "",
+   "description": ""
+  },
+  "has_shipping": false,
+  "online": null,
+  "pricing": {
+   "estimates": {
+    "max": 100,
+    "min": 50
+   },
+   "auctioned": {
+    "sold": true,
+    "price": 100,
+    "type": "physical",
+    "is_overwritten": false,
+    "site": null
+   },
+   "is_confirmed": false,
+   "starting_price": null,
+   "reserve_price": null
+  },
+  "meta": {
+   "order_number": {
+    "primary": 102
+   },
+   "live": {
+    "present": true
+   },
+   "position": 86
+  },
+  "states": {
+   "hidden": false,
+   "suppressed": false
+  },
+  "title_translations": {
+   "en-US": "PODOOR CR50 model white miniature video projector, two 1TB B…",
+   "fr-FR": "Projecteur vidéo miniature blanc PODOOR modèle CR50, deux di…"
+  },
+  "description_translations": {
+   "en-US": "PODOOR CR50 model white miniature video projector, two 1TB Barracuda hard drives, June 2022, a set of USB sticks and a XIAOMI AC1200 router. Please take note of the dates and times for viewing and collection of lots. Any lot not collected on the scheduled collection date will be deemed abandoned. Judicial sale, sold as is, operation not guaranteed.",
+   "fr-FR": "Projecteur vidéo miniature blanc PODOOR modèle CR50, deux disques durs 1TB Barracuda, juin 2022, lot de clefs USB et un routeur XIAOMI ROUTEUR AC1200  Merci de bien vouloir faire attention aux jours et horaires d'exposition et de retrait des lots. Tout lot non récupéré le jour prévu de restitution sera considéré comme abandonné. Vente judiciaire, vente en l'état, fonctionnement non garanti."
+  },
+  "source_lang": null,
+  "sale": {
+   "id": 693339,
+   "name_translations": {
+    "en-US": "LJ Series: Vehicles, commercial vehicles, IT equipment, construction machinery",
+    "fr-FR": "Suite LJ : Véhicules, utilitaire, matériel informatique, matériel de TP"
+   },
+   "sites": {
+    "auction": {
+     "type": null,
+     "is_present": false
+    },
+    "interencheres": {
+     "type": "live",
+     "is_present": true
+    }
+   },
+   "options": {
+    "billing_entity": null,
+    "commission_rate": {
+     "judicial": 14.28,
+     "voluntary": null
+    }
+   },
+   "category": {
+    "id": 234,
+    "field": "pr"
+   },
+   "datetime": "2026-11-23T09:00:00+00:00",
+   "start_at": "2026-11-23T09:00:00+00:00",
+   "address": {
+    "city": "Toulouse",
+    "postcode": "31300",
+    "country": "FR"
+   }
+  },
+  "organization": {
+   "names": {
+    "judicial": "Me Camille Chabroux",
+    "voluntary": "Camille Chabroux Maison de ventes aux enchères"
+   }
+  }
+ }
+]

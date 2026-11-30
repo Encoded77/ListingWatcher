@@ -15,6 +15,7 @@ from datetime import datetime, time as dtime, timedelta
 from typing import Any, Callable, Optional
 
 from .config import env
+from .auctions import auction_cfg, run_auction_tick
 from .pipeline import App, run_all, run_digests
 from .settings import SettingsManager
 from .store import Store
@@ -66,6 +67,18 @@ class ScanRunner:
     @property
     def running(self) -> bool:
         return self.lock.locked()
+
+    def auction_tick(self) -> None:
+        """Auction follow-up, skipped while a scan holds the lock (the scan refreshes the bids itself)."""
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            run_auction_tick(self.app)
+        except Exception:  # noqa: BLE001
+            log.exception("auction tick failed")
+        finally:
+            self._apply_pending()
+            self.lock.release()
 
     def run_blocking(self) -> None:
         with self.lock:
@@ -167,6 +180,15 @@ class Service:
         return (list(sched.get("scan_times") or ["08:00", "13:00", "19:00"]), float(sched.get("jitter_minutes", 10)),
                 str(sched.get("digest_time") or "08:00"))
 
+    _last_tick: Optional[datetime] = None
+
+    def _next_tick(self, now: datetime) -> Optional[datetime]:
+        """Next auction tick, only when a watch follows auctions (interencheres source)."""
+        if not any(getattr(f, "is_auction", False) for c in self.app.contexts for f in c.fetchers):
+            return None
+        minutes = float(auction_cfg(self.app.cfg)["tick_minutes"])
+        return (self._last_tick + timedelta(minutes=minutes)) if self._last_tick else now + timedelta(minutes=1)
+
     def _handle_signal(self, *_):
         log.info("stop requested")
         self.stop = True
@@ -192,8 +214,10 @@ class Service:
             now = datetime.now(tz)
             scan_at = next_scan(now, scan_times, jitter)
             digest_at = next_digest(now, digest_time, self.app.store.get_meta("digest_date"))
-            wake = min(scan_at, digest_at)
-            log.info("next scan %s, next digest %s", scan_at.strftime("%d/%m %H:%M"), digest_at.strftime("%d/%m %H:%M"))
+            tick_at = self._next_tick(now)
+            wake = min(x for x in (scan_at, digest_at, tick_at) if x is not None)
+            if wake != tick_at:
+                log.info("next scan %s, next digest %s", scan_at.strftime("%d/%m %H:%M"), digest_at.strftime("%d/%m %H:%M"))
             while not self.stop and datetime.now(tz) < wake and self.runner.generation == generation:
                 time.sleep(min(15, max(1, (wake - datetime.now(tz)).total_seconds())))
             if self.stop:
@@ -205,6 +229,9 @@ class Service:
                 run_digests(self.app)
             if now >= scan_at:
                 self.runner.run_blocking()
+            elif tick_at is not None and now >= tick_at:
+                self.runner.auction_tick()
+                self._last_tick = datetime.now(tz)
         if web:
             web.stop()
         log.info("service stopped")

@@ -27,12 +27,14 @@ notify:
   suspicious: separate          # separate = separate low-priority notification; never = never
   require_delivery: false       # true = ignore listings without delivery
   max_age_days: 120             # listings posted longer ago than this: ignored (0 = no limit)
+  first_scan_max: 10            # first scan of a watch on a source: above 10 alerts, one summary instead (0 = never)
   # topic: annonces-hdd         # per-watch ntfy topic (default: NTFY_TOPIC); label: prefix for titles
   source_labels:
     lbc: LBC
     ebay: eBay
     vinted: Vinted
     hfr: HFR
+    ie: Interenchères
 market:
   history_days: 30
   min_samples: 4
@@ -63,7 +65,7 @@ sources:
 
   ebay:
     enabled: true
-    marketplaces: [EBAY_FR, EBAY_DE]
+    marketplaces: [EBAY_FR, EBAY_DE, EBAY_GB, EBAY_IT, EBAY_ES, EBAY_NL]   # deliveryCountry:FR filters every one of them
     condition_ids: [1000, 1500, 2000, 2010, 2020, 2030, 2500, 3000]   # no 7000 (for parts); overridable per watch
     delivery_zip: "75001"       # for computing shipping to France
     limit: 200
@@ -90,6 +92,30 @@ sources:
     max_delay_s: 15
     respect_robots: true        # the forum search is disallowed, the topic lists are not
     cooldown_hours_when_blocked: 12
+
+  interencheres:                # interencheres.com auctions (JSON search API + realtime bids); per watch: queries, price_max, shipping_only
+    enabled: true
+    max_pages: 2                # 100 lots per page and query
+    min_delay_s: 2              # a JSON API: short but sequential
+    max_delay_s: 4
+    respect_robots: true        # search.interencheres.com has no robots.txt; the site's /recherche pages are not read
+    cooldown_hours_when_blocked: 6
+    shipping_eur: 25            # carrier estimate for a lot that ships (MBE-type packing); 0 port when pick-up only
+    live_fee_pct: 0             # extra % for bidding live through the site, when the auction house charges one
+    live_bids: true             # current bids of online lots at every scan (one socket.io connection)
+
+# ---------------------------------------------------------------- auctions (Interenchères lots)
+# A lot is followed when starred (★) or given a max bid in the UI: reminders, outbid alert and result
+# then go out even when its watch is silent.
+auction:
+  tick_minutes: 5               # follow-up between scans (bids, reminders, results), reads the database only
+  reminders_min: [1440, 60, 10] # before the end (online) or the start of the sale (live/classic)
+  remind: followed              # followed | kept (every kept lot)
+  notify_followed: true
+  bid_refresh_minutes: 10       # current bids of followed lots; every tick in their last hour
+  watch_hours: 48               # bids are refreshed only for lots ending within this window
+  live_check_minutes: 60        # result of live/classic lots: search API, from 2 h after the start of the sale
+  live_settle_hours: 72         # no result after that: status gone, result unknown
 
 # ---------------------------------------------------------------- watches
 watches:
@@ -121,6 +147,8 @@ watches:
           - {category: accessoires_informatique, slug: disque-dur-serveur}
           - {category: ordinateurs, slug: disque-dur-8to}
           - {category: ordinateurs, slug: disque-dur-nas}
+      interencheres:
+        queries: ["disque dur 8 to", "disque dur 8to", "disques durs"]
       ebay:
         category_ids: "56083"       # Internal Hard Disk Drives
         queries:
@@ -281,3 +309,103 @@ watches:
         # rejected form factors (title), unless a mini_any word survives once these forms are removed ("micro tour … M720q Tiny" passes)
         reject_form: ["sff", "tour", "tower", "mini tower", "mini tour", "micro tour", "mini-tour", "micro-tour", "mt", "small form factor", "dt"]
         mini_any: ["micro", "mini", "tiny", "usff", "1l", "1 l", "mff", "dm"]
+
+  # ---------------------------------------------------------------- Valve Steam Frame VR headset
+  # No price cap: every kept listing is notified. Retail (September 2026): 1 049 € (256 GB), 1 279 € (1 TB).
+  steamframe:
+    title: Steam Frame
+    notify:
+      enabled: true
+    thresholds:
+      - {max_delivered: 900, priority: urgent, tags: [fire]}    # clearly below retail
+      - {max_delivered: 100000, priority: default, tags: []}     # no cap
+    market:
+      reference_unit_price: 1000
+      min_unit_price: 300          # below: controllers, strap, charger, case
+    scam:
+      max_shipping_eur: 40
+    sources:
+      leboncoin:
+        searches:
+          - {category: consoles, slug: steam-frame}
+          - {category: ordinateurs, slug: steam-frame}
+          - {category: accessoires_informatique, slug: steam-frame}
+          - {category: consoles, slug: valve-steam-frame}
+          - {category: consoles, slug: casque-vr-valve}
+      ebay:
+        category_ids: "183067"      # PC & Console VR Headsets
+        queries:
+          - "Steam Frame"
+          - "Valve Steam Frame"
+        price_min: 300
+      vinted:
+        queries: ["steam frame"]
+        price_min: 300
+      hfr:
+        queries: ["steam frame"]
+        subcats: [Hardware, audio-video]
+    profile:
+      type: keywords
+      keywords:
+        require_any: ["steam frame", "steamframe", "valve frame"]
+        reject: ["pour pieces", "pour piece", "hs", "h.s", "ne fonctionne pas", "ne fonctionne plus", "defectueux",
+                 "en panne", "for parts", "defekt", "not working", "a reparer", "casse", "ecran casse", "fissure",
+                 "precommande", "pre-commande", "pre-order", "preorder", "presale", "prevendita", "prenotazione", "reservation",
+                 "vorbestellung", "reserva"]   # presale resellers, not an item in hand
+        reject_title: ["steam deck", "steam machine", "valve index", "manette seule", "manettes seules", "controller only",
+                       "recherche", "achete", "cherche"]   # accessories are cut by market.min_unit_price, not by words
+        families:
+          - {name: "Steam Frame 1 To", any: ["1 to", "1to", "1 tb", "1tb", "1024 go", "1024gb"]}
+          - {name: "Steam Frame 256 Go", any: ["256 go", "256go", "256 gb", "256gb"]}
+        require_family: flag       # storage often missing from the title: keep at low priority, « à confirmer »
+
+  # ---------------------------------------------------------------- Valve Steam Deck handheld
+  # No price cap: every kept listing is notified. Retail since 2026-05-27: OLED 779 € (512 GB), 919 € (1 TB);
+  # the LCD (64/256/512 GB) is no longer sold new.
+  steamdeck:
+    title: Steam Deck
+    notify:
+      enabled: true
+    thresholds:
+      - {max_delivered: 300, priority: urgent, tags: [fire]}    # well below the usual LCD price (~400 €, OLED ~600 €)
+      - {max_delivered: 100000, priority: default, tags: []}     # no cap
+    market:
+      reference_unit_price: 450
+      min_unit_price: 120          # below: case, dock, charger, game, replacement part
+    sources:
+      leboncoin:
+        searches:
+          - {category: consoles, slug: steam-deck}
+          - {category: consoles, slug: steam-deck-oled}
+          - {category: consoles, slug: valve-steam-deck}
+      ebay:
+        category_ids: "139971"      # Video Game Consoles
+        queries:
+          - "Steam Deck"
+          - "Steam Deck OLED"
+        price_min: 120
+      vinted:
+        queries: ["steam deck"]
+        price_min: 120
+      hfr:
+        queries: ["steam deck"]
+        subcats: [Hardware, pc-portables, Divers-4]
+    profile:
+      type: keywords
+      keywords:
+        require_any: ["steam deck", "steamdeck"]
+        reject: ["pour pieces", "pour piece", "hs", "h.s", "ne fonctionne pas", "ne fonctionne plus", "defectueux",
+                 "en panne", "for parts", "defekt", "not working", "a reparer", "ne s'allume pas", "ne s allume pas",
+                 "ecran casse", "ecran fissure", "dalle cassee"]
+        reject_title: ["steam frame", "steam machine", "steam controller", "pour steam deck", "compatible steam deck",
+                       "for steam deck", "fur steam deck", "per steam deck", "para steam deck", "voor steam deck",
+                       "steam deck dock", "dock steam deck", "emudeck", "batocera",
+                       "wie steam deck", "steam deck wie", "like steam deck", "comme steam deck", "type steam deck",
+                       "carte mere", "ecran de remplacement", "recherche", "achete", "cherche"]
+        # The family keys the anti-scam median (an OLED is worth ~1.5 LCD), so no storage model_regex: it would
+        # split the median by storage across both screens. 64/256 GB never existed on the OLED; a bare
+        # "512 Go" stays ambiguous (« à confirmer »).
+        families:
+          - {name: "Steam Deck OLED", any: ["oled"]}
+          - {name: "Steam Deck LCD", any: ["lcd", "64 go", "64go", "64 gb", "64gb", "256 go", "256go", "256 gb", "256gb"]}
+        require_family: flag

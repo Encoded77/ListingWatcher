@@ -27,6 +27,16 @@ from ..models import ModelInfo
 from ..normalize import _kw_regex, norm
 from .base import Profile
 
+# a reject word right after a negation states the opposite: "NO vendor locked", "non HS", "ohne Defekt"
+_NEGATED = re.compile(r"(?<![a-z0-9])(?:no|not|non|sans|pas|pas de|ohne|nicht|kein|keine|senza|sin|niet|geen|zero)\s*[-:]?\s*$")
+
+
+def _first_unnegated(rx: re.Pattern, text: str):
+    for m in rx.finditer(text):
+        if not _NEGATED.search(text[max(0, m.start() - 12):m.start()]):
+            return m
+    return None
+
 
 class KeywordsProfile(Profile):
     name = "keywords"
@@ -56,7 +66,7 @@ class KeywordsProfile(Profile):
         info = ModelInfo(verdict="accept")
         if condition_code == "parts":
             info.verdict = "reject"; info.reasons.append("dead"); return info
-        m = self.reject_title.search(t) or self.reject.search(full)
+        m = _first_unnegated(self.reject_title, t) or _first_unnegated(self.reject, full)
         if m:
             info.verdict = "reject"; info.reasons.append(f"reject:{m.group(0)}"); return info
         if self.has_require and not self.require_any.search(full) and not (

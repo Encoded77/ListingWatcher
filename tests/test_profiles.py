@@ -81,6 +81,17 @@ def test_keywords_profile_end_to_end(cfg):
     assert "SMART" not in n.sent[-1]["message"]
 
 
+
+def test_keywords_reject_ignores_negated_words():
+    p = KeywordsProfile({"require_any": ["9554p"], "reject": ["vendor locked", "hs"], "reject_title": ["defekt"]})
+    assert p.classify("EPYC 9554P NO Vendor Locked").verdict == "accept"
+    assert p.classify("EPYC 9554P non HS, ohne Defekt").verdict == "accept"
+    assert p.classify("EPYC 9554P Dell vendor locked").reasons == ["reject:vendor locked"]
+    # the negation must be a word of its own: "piano hs" still rejects
+    assert p.classify("EPYC 9554P piano hs").reasons == ["reject:hs"]
+    # a negated mention does not hide a later plain one
+    assert p.classify("9554P not vendor locked? sorry, vendor locked").reasons == ["reject:vendor locked"]
+
 def test_hdd_profile_keeps_its_unit(cfg):
     profile = load_profile(cfg)
     assert profile.name == "hdd" and profile.unit_divisor == 8 and profile.unit_label == "€/To"

@@ -69,7 +69,11 @@ another watch.
    listing review (filters status / kept / source / review, search, sort), starred ★, seen ✓,
    ignored ✕ (no more notification nor digest), notes, a "Scanner maintenant" (scan now) button (all watches),
    and a **"⚙ Réglages" (Settings)** tab that edits the config (see below).
-   JSON API under `/api/`: `watches`, `stats?watch=`, `listings?watch=`, `listings/<source>/<id>/history?watch=`,
+   The sort selector (remembered by the browser) orders rows on the server, so the row limit keeps the
+   first ones of that order: price per item, or publication date newest / oldest first. Dates are
+   compared in UTC (leboncoin's naive Paris time, eBay's Z, HFR's offset); a listing without one
+   (Vinted, auctions) uses its first sighting. The other column headers sort the loaded rows only.
+   JSON API under `/api/`: `watches`, `stats?watch=`, `listings?watch=` (`sort=price|pub_desc|pub_asc`), `listings/<source>/<id>/history?watch=`,
    `listings/<source>/<id>/review?watch=`, `scan`, `health`, `settings` (+ `settings/…` via POST). Without `watch`,
    the first watch.
 

@@ -104,7 +104,7 @@ class WebApp:
                      source=q.get("source", ""), review=q.get("review", ""), search=q.get("q", ""),
                      include_suspicious=q.get("suspicious", "1") != "0")
             limit = int(q.get("limit", "1000") or 1000)
-            return s.list_listings(limit=limit, **f), s.count_listings(**f)
+            return s.list_listings(limit=limit, sort=q.get("sort", "price"), **f), s.count_listings(**f)
         finally:
             s.close()
 
@@ -353,7 +353,7 @@ nav.tabs button .mute{margin-left:6px;font-size:11px;color:var(--faint)}
 main{padding:0 22px 48px}
 table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;box-shadow:var(--shadow)}
 th,td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}tbody tr:last-child td{border-bottom:none}
-th{background:var(--card2);color:var(--muted);font-weight:650;font-size:11px;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;white-space:nowrap;user-select:none}th:hover{color:var(--fg)}
+th{background:var(--card2);color:var(--muted);font-weight:650;font-size:11px;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;white-space:nowrap;user-select:none}th:hover{color:var(--fg)}th[data-s]:not([data-s=""])::after{content:" " attr(data-s);color:var(--acc)}
 tbody tr{transition:background .12s}tbody tr:hover td{background:rgba(124,156,255,.05)}
 td.price{font-weight:750;white-space:nowrap;font-size:16px;letter-spacing:-.01em}td.price small{display:block;color:var(--muted);font-weight:450;font-size:11.5px;letter-spacing:0;margin-top:2px}
 .pill{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:99px;font-size:11px;font-weight:650;margin:0 4px 3px 0;border:1px solid var(--line);color:var(--muted);background:var(--card2);line-height:18px}
@@ -432,11 +432,12 @@ label.inline{display:inline-flex;gap:7px;align-items:center;margin-bottom:8px}le
 <select id="f-review"><option value="not_ignored">Sauf ignorées</option><option value="none">Non revues</option><option value="starred">Favoris</option><option value="seen">Vues</option><option value="ignored">Ignorées</option></select>
 <label><input type="checkbox" id="f-susp" checked> suspectes</label>
 <input id="f-q" placeholder="Recherche titre / modèle / vendeur / ville" size="36">
+<select id="f-sort" title="Ordre de chargement : la limite de lignes garde les premières annonces de cet ordre. Sans date de publication (Vinted, enchères), la date de première vue."><option value="price">Prix croissant</option><option value="pub_desc">Publiées récemment</option><option value="pub_asc">Publiées il y a longtemps</option></select>
 <select id="f-limit" title="Nombre maximal de lignes"><option value="500">500 lignes</option><option value="2000">2000 lignes</option><option value="100000">Tout</option></select>
 <button id="refresh">Rafraîchir</button><span class="sub" id="count"></span>
 </div>
 <main><table><thead><tr>
-<th data-k="unit_price">Prix / article</th><th data-k="model">Modèle</th><th>Annonce</th><th data-k="status">Statut</th><th data-k="seller">Vendeur</th><th data-k="location">Lieu</th><th data-k="posted_at" title="Enchères : fin (en ligne) ou début de la vente (live)">Publiée / fin</th><th data-k="first_seen">Vue le</th><th>Revue</th>
+<th data-k="unit_price">Prix / article</th><th data-k="model">Modèle</th><th>Annonce</th><th data-k="status">Statut</th><th data-k="seller">Vendeur</th><th data-k="location">Lieu</th><th data-k="pub_key" title="Tri par date de publication (sans date : Vinted, enchères, date de première vue). Enchères : la cellule montre la fin (en ligne) ou le début de la vente (live)">Publiée / fin</th><th data-k="first_seen">Vue le</th><th>Revue</th>
 </tr></thead><tbody id="rows"></tbody></table><div id="empty" class="empty" hidden>Aucune annonce pour ces filtres.</div></main>
 <section id="settings"><nav id="st-list"></nav><div><div id="st-msg"></div><div id="st-edit"></div></div></section>
 <script>
@@ -456,8 +457,8 @@ function aucCell(r,A){const res=A.result;const out=[`<span class="auc">${esc(KIN
  if(A.estimate_min||A.estimate_max)out.push(`<span class="auc">estim. ${eur(A.estimate_min)} – ${eur(A.estimate_max)}</span>`)}
  if(r.max_bid)out.push(`<span class="auc">ma max <b>${eur(r.max_bid)}</b>${A.current_bid&&A.current_bid>r.max_bid?' <span class="soon">dépassée</span>':''}</span>`);return out.join('')}
 function endCell(r,A){const e=r.ends_at||A.ends_at;if(!e)return '?';const l=left(e);const soon=(new Date(e)-Date.now())<36e5&&(new Date(e)>Date.now());return `${A.kind==='online'?'fin':'vente'} ${fmtDate(e)}<br><span class="${soon?'soon':''}">${A.result?'':l}</span>`}
-async function load(){if(!W)await watches();const p=new URLSearchParams({watch:W,status:$('#f-status').value,keep:$('#f-keep').value,source:$('#f-source').value,review:$('#f-review').value,q:$('#f-q').value,suspicious:$('#f-susp').checked?'1':'0',limit:$('#f-limit').value});const resp=await fetch('api/listings?'+p);rows=await resp.json();rows.forEach(r=>{r.A=r.auction?(()=>{try{return JSON.parse(r.auction)}catch(e){return null}})():null;if(r.A&&!r.posted_at)r.posted_at=r.ends_at});TOTAL=parseInt(resp.headers.get('X-Total-Count')||rows.length,10);render();stats()}
-function render(){const k=sortK,d=sortD;rows.sort((a,b)=>{const x=a[k]??'',y=b[k]??'';return (x>y?1:x<y?-1:0)*d});const tb=$('#rows');tb.innerHTML=rows.map(r=>{const flags=J(r.flags),reasons=J(r.reasons),susp=J(r.suspicious);const model=(r.family||'')+(r.model?' '+r.model:'')||'Modèle inconnu';const src=({lbc:'leboncoin',ebay:'eBay',vinted:'Vinted',hfr:'HFR',ie:'Interenchères'})[r.source]||r.source;const A=r.A;
+async function load(){if(!W)await watches();const p=new URLSearchParams({watch:W,status:$('#f-status').value,keep:$('#f-keep').value,source:$('#f-source').value,review:$('#f-review').value,q:$('#f-q').value,suspicious:$('#f-susp').checked?'1':'0',limit:$('#f-limit').value,sort:$('#f-sort').value});const resp=await fetch('api/listings?'+p);rows=await resp.json();rows.forEach(r=>{r.A=r.auction?(()=>{try{return JSON.parse(r.auction)}catch(e){return null}})():null;if(r.A&&!r.posted_at)r.posted_at=r.ends_at});TOTAL=parseInt(resp.headers.get('X-Total-Count')||rows.length,10);render();stats()}
+function render(){const k=sortK,d=sortD;rows.sort((a,b)=>{const x=a[k]??'',y=b[k]??'';return (x>y?1:x<y?-1:0)*d});document.querySelectorAll('th[data-k]').forEach(th=>th.dataset.s=th.dataset.k===k?(d>0?'▲':'▼'):'');const tb=$('#rows');tb.innerHTML=rows.map(r=>{const flags=J(r.flags),reasons=J(r.reasons),susp=J(r.suspicious);const model=(r.family||'')+(r.model?' '+r.model:'')||'Modèle inconnu';const src=({lbc:'leboncoin',ebay:'eBay',vinted:'Vinted',hfr:'HFR',ie:'Interenchères'})[r.source]||r.source;const A=r.A;
 const qty=r.quantity>1?` ×${r.quantity}`:'';const perTb=(UNIT&&r.unit_price!=null)?(r.unit_price/UNIT).toFixed(1).replace('.',',')+' '+UNITL:'';const attrs=(()=>{try{return JSON.parse(r.attrs||'{}')}catch(e){return {}}})();const attrPills=Object.entries(ATTRL).filter(([k])=>attrs[k]!=null&&attrs[k]!==''&&!(Array.isArray(attrs[k])&&!attrs[k].length)).map(([k,l])=>`<span class="pill flag" title="${esc(l)}">${esc(l.replace(/ \(.*\)/,''))} ${esc(Array.isArray(attrs[k])?attrs[k].join('/'):attrs[k])}</span>`).join('');
 return `<tr class="${r.review||''}" data-id="${esc(r.listing_id)}" data-src="${esc(r.source)}">
 <td class="price">${eur(r.unit_price)}${qty}<small>${perTb}${perTb?'<br>':''}${eur(r.price)} + port ${r.shipping==null?'?':eur(r.shipping)}${r.fees?' + '+eur(r.fees):''}</small>${A?aucCell(r,A):''}</td>
@@ -470,7 +471,12 @@ return `<tr class="${r.review||''}" data-id="${esc(r.listing_id)}" data-src="${e
 const reviewUrl=tr=>`api/listings/${encodeURIComponent(tr.dataset.src)}/${encodeURIComponent(tr.dataset.id)}/review?watch=${encodeURIComponent(W)}`;
 document.addEventListener('click',async e=>{if(e.target.closest('#tabs button[data-settings]')){if(!SETMODE)openSettings();return}const t=e.target.closest('#tabs button[data-w]');if(t){if(!leaveOk())return;closeSettings();W=t.dataset.w;location.hash=W;await watches();load();return}const b=e.target.closest('button[data-r]');if(!b)return;const tr=b.closest('tr');await fetch(reviewUrl(tr),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review:b.dataset.r,note:tr.querySelector('.note').value})});load()});
 document.addEventListener('change',async e=>{if(e.target.classList.contains('maxbid')){const tr=e.target.closest('tr');const row=rows.find(r=>r.listing_id===tr.dataset.id&&r.source===tr.dataset.src);const r=await fetch(reviewUrl(tr),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review:row?.review||'',note:tr.querySelector('.note').value,max_bid:e.target.value||null})});if(!r.ok)alert((await r.json()).error||'erreur');load();return}if(!e.target.classList.contains('note'))return;const tr=e.target.closest('tr');const row=rows.find(r=>r.listing_id===tr.dataset.id&&r.source===tr.dataset.src);await fetch(reviewUrl(tr),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review:row?.review||'',note:e.target.value})})});
-document.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{if(sortK===th.dataset.k)sortD=-sortD;else{sortK=th.dataset.k;sortD=1}render()});
+// server-side orders (the row limit keeps their first rows); any other header sorts the loaded rows only
+const SORTS={price:['unit_price',1],pub_desc:['pub_key',-1],pub_asc:['pub_key',1]};
+function setSort(v){if(!SORTS[v])v='price';$('#f-sort').value=v;[sortK,sortD]=SORTS[v];try{localStorage.setItem('lw-sort',v)}catch(e){}}
+try{setSort(localStorage.getItem('lw-sort'))}catch(e){setSort('price')}
+$('#f-sort').onchange=()=>{setSort($('#f-sort').value);load()};
+document.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{const k=th.dataset.k;if(sortK===k)sortD=-sortD;else{sortK=k;sortD=/^(pub_key|first_seen)$/.test(k)?-1:1}const v=Object.keys(SORTS).find(s=>SORTS[s][0]===sortK&&SORTS[s][1]===sortD);if(v&&v!==$('#f-sort').value){setSort(v);load()}else render()});
 ['#f-status','#f-keep','#f-source','#f-review','#f-susp','#f-limit'].forEach(s=>$(s).onchange=load);$('#f-q').oninput=()=>{clearTimeout(window._t);window._t=setTimeout(load,300)};$('#refresh').onclick=async()=>{await watches();load()};
 $('#scan').onclick=async()=>{$('#scan').disabled=true;const r=await fetch('api/scan',{method:'POST'});$('#msg').textContent=r.status===202?'scan lancé…':r.status===409?'un scan est déjà en cours':'scan indisponible';PHIDE=null;setTimeout(poll,500);setTimeout(stats,3000);setTimeout(async()=>{await watches();load()},60000)};
 window.addEventListener('hashchange',async()=>{const h=decodeURIComponent(location.hash.slice(1));if(h==='_reglages'){if(!SETMODE)openSettings();return}if(h&&(h!==W||SETMODE)&&WATCHES.some(w=>w.name===h)){if(!leaveOk()){history.replaceState(null,'','#_reglages');return}closeSettings();W=h;await watches();load()}});

@@ -108,3 +108,30 @@ def test_median_ignores_lots_rejects_and_suspicious():
     s.upsert(L(lid="rej", price=40), ModelInfo("reject", reasons=["smr"]), Decision(False, "reject", "none", 40.0, 5.0))
     med, n = s.median_unit_price("ST8000VN004", "IronWolf")
     assert n == 4 and med == 250
+
+
+def test_publish_key_normalizes_every_source_format():
+    from listingwatcher.store import publish_key
+    assert publish_key("2026-12-03 02:35:52") == "2026-12-03T01:35:52"            # leboncoin: naive Paris time
+    assert publish_key("2026-07-03 02:35:52") == "2026-07-03T00:35:52"            # summer time
+    assert publish_key("2026-11-29T13:30:59.000Z") == "2026-11-29T13:30:59"       # eBay
+    assert publish_key("2026-12-01T19:11:00+01:00") == "2026-12-01T18:11:00"      # HFR
+    assert publish_key("", "2026-12-02T10:00:00+00:00") == "2026-12-02T10:00:00"  # Vinted, auctions: first seen
+    assert publish_key("garbage", None) == "" and publish_key(None, None) == ""
+
+
+def test_list_listings_sorted_by_publication():
+    st = Store()
+    s = st.for_watch("hdd")
+    for lid, price, posted in (("old", 100, "2026-01-01 10:00:00"), ("new", 300, "2026-12-01T09:00:00.000Z"),
+                               ("mid", 200, "2026-06-01T12:00:00+02:00")):
+        l = L(lid=lid, price=price)
+        l.posted_at = posted
+        s.upsert(l, I(), D(price))
+    ids = lambda sort, limit=10: [r["listing_id"] for r in st.list_listings(watch="hdd", sort=sort, limit=limit)]
+    assert ids("price") == ["old", "mid", "new"]
+    assert ids("pub_desc") == ["new", "mid", "old"]
+    assert ids("pub_asc") == ["old", "mid", "new"]
+    assert ids("pub_desc", limit=1) == ["new"]          # the limit keeps the newest, not the cheapest
+    assert ids("bogus") == ids("price")
+    assert st.list_listings(watch="hdd", sort="pub_desc")[0]["pub_key"] == "2026-12-01T09:00:00"

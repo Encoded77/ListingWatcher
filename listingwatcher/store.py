@@ -10,6 +10,7 @@ import sqlite3
 import statistics
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from .config import LEGACY_WATCH
 from .models import Decision, Listing, ModelInfo, worst_status
@@ -85,6 +86,34 @@ CREATE TABLE IF NOT EXISTS source_state (
 """
 
 
+_PARIS = ZoneInfo("Europe/Paris")
+
+# ORDER BY of the review list; the row limit keeps the first rows of this order
+SORTS = {
+    "price": "unit_price ASC, first_seen DESC",
+    "pub_desc": "pub_key = '', pub_key DESC, unit_price ASC",
+    "pub_asc": "pub_key = '', pub_key ASC, unit_price ASC",
+}
+
+
+def publish_key(posted_at: Optional[str], first_seen: Optional[str] = None) -> str:
+    """Sortable UTC key ('2026-12-03T01:35:52') of the publication date. The sources disagree on the format:
+    leboncoin's dates are naive Paris time, eBay's end in Z, HFR's carry an offset. A listing without one
+    (Vinted, auctions) falls back on its first sighting."""
+    for s in (posted_at, first_seen):
+        s = (s or "").strip()
+        if not s:
+            continue
+        try:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_PARIS)
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    return ""
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -99,6 +128,7 @@ class Store:
         self.history_days = history_days
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.db.create_function("pubkey", 2, publish_key, deterministic=True)
         if path != ":memory:":
             self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(_SCHEMA)
@@ -258,12 +288,14 @@ class Store:
 
     # ------------------------------------------------------------------ review (web interface)
     def list_listings(self, watch: str = "", status: str = "active", keep: str = "1", source: str = "", review: str = "",
-                      search: str = "", limit: int = 1000, include_suspicious: bool = True) -> list[dict[str, Any]]:
+                      search: str = "", limit: int = 1000, include_suspicious: bool = True,
+                      sort: str = "price") -> list[dict[str, Any]]:
+        """Filtered rows in the `sort` order (a key of SORTS), each with its `pub_key` (publish_key)."""
         where, args = self._listing_filters(watch, status, keep, source, review, search, include_suspicious)
-        sql = "SELECT * FROM listings"
+        sql = "SELECT *, pubkey(posted_at, first_seen) AS pub_key FROM listings"
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY unit_price ASC, first_seen DESC LIMIT ?"
+        sql += f" ORDER BY {SORTS.get(sort, SORTS['price'])} LIMIT ?"
         args.append(int(limit))
         return [{k: v for k, v in dict(r).items() if k != "raw"} for r in self.db.execute(sql, args)]
 

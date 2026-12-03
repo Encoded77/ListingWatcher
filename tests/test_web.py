@@ -124,3 +124,13 @@ def test_page_script_parses(tmp_path):
     js.write_text(PAGE.split("<script>", 1)[1].rsplit("</script>", 1)[0], encoding="utf-8")
     out = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
+
+
+def test_listings_sort_param(server):
+    srv, _ = server
+    rows = json.loads(_get(srv, "/api/listings?status=&keep=&sort=price")[1])
+    assert [r["listing_id"] for r in rows] == ["3", "1", "2"] and all(r["pub_key"] for r in rows)
+    rows = json.loads(_get(srv, "/api/listings?status=&keep=&sort=pub_desc&limit=1")[1])
+    assert len(rows) == 1
+    _, body, _ = _get(srv, "/")
+    assert 'id="f-sort"' in body and 'value="pub_desc"' in body
